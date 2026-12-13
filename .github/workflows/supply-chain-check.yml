@@ -26,3 +26,33 @@ jobs:
 
       - name: Check external script supply chain
         run: node security/check-supply-chain.mjs index.html
+
+      - name: Check JavaScript syntax and application version
+        run: node ci/check-app.mjs
+
+      - name: Check finance regression smoke tests
+        run: node ci/check-finance.mjs
+
+      - name: Check annual income regression tests
+        run: node ci/check-income.mjs
+
+      - name: Test isolated staging build without credentials
+        env:
+          STAGING_CLIENT_CONFIG: '{"firebase":{"apiKey":"AIzaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","authDomain":"tokuhara-kakeibo-staging.firebaseapp.com","databaseURL":"https://tokuhara-kakeibo-staging-default-rtdb.asia-southeast1.firebasedatabase.app","projectId":"tokuhara-kakeibo-staging","storageBucket":"tokuhara-kakeibo-staging.firebasestorage.app","messagingSenderId":"930014725370","appId":"1:930014725370:web:aaaaaaaaaaaaaaaa","measurementId":"G-TEST1234"},"recaptchaSiteKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}'
+        run: |
+          set -euo pipefail
+          if STAGING_CLIENT_CONFIG='' node ci/build-staging.mjs . /tmp/kakeibo-missing-config; then
+            echo "Missing-config build unexpectedly succeeded"; exit 1
+          fi
+          if STAGING_CLIENT_CONFIG='{"firebase":{"projectId":"tokuhara-kakeibo"}}' node ci/build-staging.mjs . /tmp/kakeibo-wrong-config; then
+            echo "Wrong-project build unexpectedly succeeded"; exit 1
+          fi
+          test ! -e /tmp/kakeibo-missing-config
+          test ! -e /tmp/kakeibo-wrong-config
+          node ci/build-staging.mjs . /tmp/kakeibo-staging-test
+          node ci/check-app.mjs /tmp/kakeibo-staging-test/public
+          node ci/check-income.mjs /tmp/kakeibo-staging-test/public/index.html
+          node security/check-supply-chain.mjs /tmp/kakeibo-staging-test/public/index.html
+          if node ci/build-staging.mjs . /tmp/kakeibo-staging-test; then
+            echo "Overwrite unexpectedly succeeded"; exit 1
+          fi
