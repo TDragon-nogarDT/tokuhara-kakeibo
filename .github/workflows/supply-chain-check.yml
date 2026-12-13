@@ -26,3 +26,12 @@ jobs:
 
       - name: Check external script supply chain
         run: node security/check-supply-chain.mjs index.html
+
+      - name: Check JavaScript syntax and application version
+        run: node ci/check-app.mjs
+
+      - name: Check finance regression smoke tests
+        run: node ci/check-finance.mjs
+
+      - name: Check annual income regression tests
+        run: node ci/check-income.mjs
