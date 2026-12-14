@@ -14,80 +14,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '20'
+          node-version: '24'
 
-      - name: Check LF line endings
-        run: node security/check-line-endings.mjs index.html sw.js finance-core.mjs
+      - name: Run reviewed source regression suite
+        run: node ci/check-release-suite.mjs source .
 
-      - name: Check external script supply chain
-        run: node security/check-supply-chain.mjs index.html
-
-      - name: Check JavaScript syntax and application version
-        run: node ci/check-app.mjs
-
-      - name: Link reviewed public module graph without execution
-        run: node --experimental-vm-modules ci/check-module-graph.mjs
-
-      - name: Check asset analysis regressions
-        run: node ci/check-asset-analysis.mjs
-
-      - name: Check finance regression smoke tests
-        run: node ci/check-finance.mjs
-
-      - name: Check annual income regression tests
-        run: node ci/check-income.mjs
-
-      - name: Check client authentication and cache regression tests
-        run: node ci/check-auth.mjs
-
-      - name: Check protected REST auth regression tests
-        run: node ci/check-rest-auth.mjs
-
-      - name: Check auth session boundary regression tests
-        run: node ci/check-auth-session.mjs
-
-      - name: Check backup root snapshot regression tests
-        run: node ci/check-backup.mjs
-
-      - name: Check service worker cache scope regression tests
-        run: node ci/check-sw.mjs
-
-      - name: Check lossless source archive reconstruction
-        run: node ci/check-source-layout.mjs
-
-      - name: Check source boundary regression tests
-        run: node ci/check-source-boundaries.mjs
-
-      - name: Check AI input validation module
-        run: node ci/check-ai-integrity.mjs
-
-      - name: Check CSV and calendar helpers across time zones
-        run: |
-          TZ=Asia/Tokyo node ci/check-export-calendar.mjs
-          TZ=UTC node ci/check-export-calendar.mjs
-
-      - name: Check backup integrity module
-        run: node ci/check-backup-integrity.mjs
-
-      - name: Check personal recurring module
-        run: node ci/check-personal-recurring.mjs
-
-      - name: Check local household cache module
-        run: node ci/check-local-cache.mjs
-
-      - name: Check protected cloud read module
-        run: node ci/check-cloud-read.mjs
-
-      - name: Check protected cloud save module
-        run: node ci/check-cloud-save.mjs
-
-      - name: Check monthly conditional REST transport
-        run: node ci/check-month-cas.mjs
+      - name: Test staging release safeguards without network
+        run: node ci/check-staging-release.mjs
 
       - name: Test isolated staging build without credentials
         env:
@@ -103,28 +41,9 @@ jobs:
           test ! -e /tmp/kakeibo-missing-config
           test ! -e /tmp/kakeibo-wrong-config
           node ci/build-staging.mjs . /tmp/kakeibo-staging-test
-          node ci/check-app.mjs /tmp/kakeibo-staging-test/public
-          node --experimental-vm-modules ci/check-module-graph.mjs /tmp/kakeibo-staging-test/public --exact
-          node ci/check-finance.mjs /tmp/kakeibo-staging-test/public
-          node ci/check-asset-analysis.mjs /tmp/kakeibo-staging-test/public
-          node ci/check-income.mjs /tmp/kakeibo-staging-test/public/index.html
-          node ci/check-auth.mjs /tmp/kakeibo-staging-test/public/index.html
-          node ci/check-rest-auth.mjs /tmp/kakeibo-staging-test/public/index.html
-          node ci/check-auth-session.mjs /tmp/kakeibo-staging-test/public/index.html
-          node ci/check-backup.mjs /tmp/kakeibo-staging-test/public/index.html
-          node ci/check-backup-integrity.mjs /tmp/kakeibo-staging-test/public
-          node ci/check-personal-recurring.mjs /tmp/kakeibo-staging-test/public
-          node ci/check-local-cache.mjs /tmp/kakeibo-staging-test/public
-          node ci/check-cloud-read.mjs /tmp/kakeibo-staging-test/public
-          node ci/check-cloud-save.mjs /tmp/kakeibo-staging-test/public
-          node ci/check-month-cas.mjs /tmp/kakeibo-staging-test/public
-          node ci/check-sw.mjs /tmp/kakeibo-staging-test/public/sw.js
-          node ci/check-source-layout.mjs /tmp/kakeibo-staging-test/public
-          node ci/check-source-boundaries.mjs /tmp/kakeibo-staging-test/public/index.html
-          node ci/check-ai-integrity.mjs /tmp/kakeibo-staging-test/public
-          TZ=Asia/Tokyo node ci/check-export-calendar.mjs /tmp/kakeibo-staging-test/public
-          TZ=UTC node ci/check-export-calendar.mjs /tmp/kakeibo-staging-test/public
-          node security/check-supply-chain.mjs /tmp/kakeibo-staging-test/public/index.html
+          node ci/check-release-suite.mjs staging /tmp/kakeibo-staging-test/public
+          node ci/staging-release-cli.mjs manifest /tmp/kakeibo-staging-test /tmp/kakeibo-staging-manifest.json "$(git rev-parse HEAD)"
+          node ci/staging-release-cli.mjs check /tmp/kakeibo-staging-test /tmp/kakeibo-staging-manifest.json "$(git rev-parse HEAD)"
           if node ci/build-staging.mjs . /tmp/kakeibo-staging-test; then
             echo "Overwrite unexpectedly succeeded"; exit 1
           fi
