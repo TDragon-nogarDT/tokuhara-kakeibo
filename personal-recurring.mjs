@@ -1,0 +1,3 @@
+// Current personal recurring behavior from PR #23; current month is provided by the caller.
+export const recurringForMonth=(t,e,n,r,currentMonth)=>{const i=(((t==null?void 0:t.personalRecurring)||{})[e])||[],o=n>=currentMonth?i:(r||i),a=((((t==null?void 0:t._personalRecurringEndMonths)||{})[e])||{}),b=((((t==null?void 0:t._personalRecurringStartMonths)||{})[e])||{});return o.filter(s=>(!b[s.id]||n>=b[s.id])&&(!a[s.id]||n<a[s.id]))};
+export const mergeRecurring=(t,e,n)=>{const r=new Set((e||[]).map(a=>a.id)),i=new Map((n||[]).map(a=>[a.id,a])),o=(t||[]).map(a=>r.has(a.id)?i.get(a.id):a).filter(Boolean),a=new Set((t||[]).map(s=>s.id));return(n||[]).forEach(s=>{a.has(s.id)||o.push(s)}),o};
