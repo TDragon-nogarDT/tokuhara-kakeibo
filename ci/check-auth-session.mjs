@@ -1,8 +1,13 @@
 // Exercise bundled auth-transition and SDK read helpers with synthetic users only.
 import fs from 'node:fs';
 import vm from 'node:vm';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
-const html=fs.readFileSync(process.argv[2]||'index.html','utf8');
+const file=process.argv[2]||'index.html';
+const html=fs.readFileSync(file,'utf8');
+const {createAuthSession}=await import(pathToFileURL(path.resolve(path.dirname(file),'auth-session.mjs')).href);
+assert.equal(html.split('import { createAuthSession } from "./auth-session.mjs";').length,2);
 function extract(a,b){
  const start=html.indexOf(a),end=html.indexOf(b,start+a.length);
  assert(start>=0&&end>start&&html.indexOf(a,start+1)===-1,'Review session test anchor: '+a);
@@ -14,6 +19,7 @@ function setup({offline=false,readFailure=false,defer=false}={}){
  let active={uid:'A'},resolve,cleared=0,reads=0;
  const storage=new Map([['fb2_A_key','cached-A'],['fb2_B_key','cached-B']]);
  const ctx=vm.createContext({
+  createAuthSession,
   ac:()=>({auth:{currentUser:active}}),Y$:()=>({}),S0:k=>k,ic:(_db,k)=>k,
   _O:async()=>{reads++;if(readFailure)throw Error('network');if(defer)await new Promise(r=>{resolve=r;});return {exists:()=>true,val:()=>'synthetic-A'};},
   navigator:{onLine:!offline},tokLocalCacheKey:k=>active?'fb2_'+active.uid+'_'+k:null,
