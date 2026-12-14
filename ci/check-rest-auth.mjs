@@ -65,6 +65,10 @@ const ok={appCheck:'synthetic-appcheck'};
 const c=context(ok);await c.run('tkCloudCasSave("key","new")');assert.equal(c.requests.length,3);
 const m=context(ok);await m.run('tkGetMonthCasState("2026-01").then(state=>tkPutMonthCasState(state,"new"))');assert.equal(m.requests.length,2);
 const r=context({...ok,kind:'restore'});await r.run('tkRestoreBackupAtomically(backup)');assert.equal(r.requests.length,3);
+// Identical restore must not send a PUT or write a pre-restore backup.
+const noop=context({...ok,kind:'restore'});
+await noop.run('tkRestoreBackupAtomically('+JSON.stringify({schemaVersion:1,...existing})+')');
+assert.equal(noop.requests.length,1);assert.equal(noop.backups.length,0);assert.equal(noop.cacheWrites(),0);
 // A UID change while credentials are obtained prevents all three initial REST reads.
 for(const expr of gets)for(const switchAt of ['id','app']){
  const t=context({...ok,switchAt});
