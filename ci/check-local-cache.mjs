@@ -10,7 +10,9 @@ assert.equal(html.split('import { cacheKeyForAuth, clearSensitiveCache, writeVer
 assert.equal(html.split('writeVerifiedCache(()=>localStorage,localKey,key,value)').length,3);
 assert(html.includes('readCache:localKey=>readCachedValue(()=>localStorage,localKey)'));
 assert(html.includes('writeMonthCache(()=>localStorage,cacheKey,encoded);'));
-assert(html.includes('tkCloudBaselines.clear();\n clearRestoredCache(()=>localStorage);'));
+assert(html.includes('clearCache:()=>clearRestoredCache(()=>localStorage)'));
+const transport=fs.readFileSync(path.join(root,'backup-transport.mjs'),'utf8');
+assert(transport.includes('tkCloudBaselines.clear();\n clearCache();'));
 function storage(entries){
  const data=new Map(Object.entries(entries)),ops=[];
  return {data,ops,get length(){return data.size},key:i=>[...data.keys()][i]??null,getItem:k=>data.get(k)??null,setItem(k,v){ops.push(['set',k,v]);data.set(k,v)},removeItem(k){ops.push(['remove',k]);data.delete(k)}};
