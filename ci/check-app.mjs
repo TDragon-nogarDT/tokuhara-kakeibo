@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 const root=process.argv[2]||'.';
-const names=['index.html','sw.js','finance-core.mjs','asset-phase2b.mjs','month-integrity.mjs','receipt-integrity.mjs','split-integrity.mjs','ai-integrity.mjs','export-calendar.mjs','backup-integrity.mjs','personal-recurring.mjs','auth-session.mjs','local-cache.mjs','nextphase.html'];
+const names=['index.html','sw.js','finance-core.mjs','asset-phase2b.mjs','month-integrity.mjs','receipt-integrity.mjs','split-integrity.mjs','ai-integrity.mjs','export-calendar.mjs','backup-integrity.mjs','personal-recurring.mjs','auth-session.mjs','local-cache.mjs','cloud-read.mjs','nextphase.html'];
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'kakeibo-ci-'));
 try{
  for(const name of names){
@@ -25,5 +25,5 @@ try{
  const html=fs.readFileSync(path.join(root,'index.html'),'utf8'),sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
  const v=html.match(/window\.APP_VERSION\s*=\s*"([^"]+)"/)?.[1];
  assert(v&&v===sw.match(/const CACHE_VERSION\s*=\s*"([^"]+)"/)?.[1],'Version mismatch');
- console.log('PASS: 14 files, LF, JavaScript syntax, inline CSP hashes, app/cache version '+v);
+ console.log('PASS: 15 files, LF, JavaScript syntax, inline CSP hashes, app/cache version '+v);
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
