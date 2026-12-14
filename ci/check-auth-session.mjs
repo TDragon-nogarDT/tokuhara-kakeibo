@@ -51,4 +51,32 @@ const logout=setup();logout.observe();await logout.run('Dt("key")');logout.setUs
 assert.equal(logout.observe(),false);assert.equal(logout.run('tkCloudBaselines.size'),0);assert.equal(logout.storage.size,0);
 assert(html.includes('if(tkObserveAuthSession(re)){e(re);return;}++tkLoadSeq.current;++tkPersonalLoadSeq.current;'));
 assert(html.includes('e(void 0);window.location.reload();'));
+// The factory must isolate state per document and freeze before cleanup.
+function isolated(initial){
+ let uid=initial,cleans=0;const baselines=new Map([['old','value']]);
+ const session=createAuthSession({tkCurrentUid:()=>uid,tkCloudBaselines:baselines,clearSensitiveLocalCache:()=>{cleans++;}});
+ return {session,baselines,setUid:v=>{uid=v;},cleans:()=>cleans};
+}
+const one=isolated('A'),two=isolated('B');
+assert.throws(()=>one.session.tkRequireReadSession(),/認証状態/);
+assert.equal(one.session.tkObserveAuthSession({uid:'A'}),true);
+assert.equal(two.session.tkObserveAuthSession({uid:'B'}),true);
+assert.equal(one.session.tkRequireReadSession('A'),'A');
+assert.throws(()=>one.session.tkRequireReadSession('B'),/認証状態/);
+one.setUid('B');
+assert.throws(()=>one.session.tkRequireReadSession(),/認証状態/);
+assert.equal(one.cleans(),0);
+assert.equal(one.session.tkObserveAuthSession({uid:'B'}),false);
+assert.equal(one.baselines.size,0);assert.equal(one.cleans(),1);
+one.setUid('A');assert.equal(one.session.tkObserveAuthSession({uid:'A'}),false);
+assert.throws(()=>one.session.tkRequireReadSession(),/認証状態/);
+assert.equal(one.cleans(),1);
+assert.equal(two.session.tkRequireReadSession('B'),'B');
+assert.equal(two.baselines.size,1);assert.equal(two.cleans(),0);
+let uid='A',clears=0;
+const failing=createAuthSession({tkCurrentUid:()=>uid,tkCloudBaselines:new Map(),clearSensitiveLocalCache:()=>{clears++;throw Error('synthetic cleanup failure');}});
+failing.tkObserveAuthSession({uid:'A'});uid='B';
+assert.throws(()=>failing.tkObserveAuthSession({uid:'B'}),/synthetic cleanup failure/);
+assert.throws(()=>failing.tkRequireReadSession(),/認証状態/);
+assert.equal(failing.tkObserveAuthSession({uid:'B'}),false);assert.equal(clears,1);
 console.log('PASS: auth UID transition, stale SDK reads, cache/baseline cleanup, offline same-session read and document reset wiring');
