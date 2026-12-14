@@ -1,8 +1,12 @@
 // Test actual protected REST helpers without real credentials, network or household data.
 import fs from 'node:fs';
 import vm from 'node:vm';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
-const html=fs.readFileSync(process.argv[2]||'index.html','utf8');
+const file=process.argv[2]||'index.html';
+const html=fs.readFileSync(file,'utf8');
+const {tkRestoreDeepEqual,tkValidateBackupData}=await import(pathToFileURL(path.resolve(path.dirname(file),'backup-integrity.mjs')).href);
 function extract(a,b){
  const start=html.indexOf(a),end=html.indexOf(b,start+a.length);
  assert(start>=0&&end>start&&html.indexOf(a,start+1)===-1,'Review REST test anchor: '+a);
@@ -11,13 +15,14 @@ function extract(a,b){
 const session=extract('// Authentication boundary:','function tkWriteBaselineKey(key)');
 const cloud=extract('async function tkCloudGetState(key){','async function Dt(key){');
 const month=extract('async function tkGetMonthCasState(month){','// Full restoration must be atomic');
-const restore=extract('function tkRestoreDeepEqual(a,b){','function xde(){');
+const restore=extract('async function tkExportBackupSnapshot(meta={}){','function xde(){');
 const validBackup={schemaVersion:1,'tokuhara-master-v2':JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}), 'tokuhara-month-2026-01-v2':JSON.stringify({variableExpenses:[]})};
 const existing={'tokuhara-master-v2':JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}), 'tokuhara-month-2026-01-v2':JSON.stringify({variableExpenses:[{id:'synthetic'}]})};
 function context({appCheck=null,idToken='synthetic-id',kind='cloud',overridePrepare=false,switchAt=null,restoreOutcome=null}={}){
  const requests=[];let saved='old',root=existing,active={uid:'A'},cacheWrites=0,backups=[];
  const switchUser=()=>{active={uid:'B'};};
  const ctx=vm.createContext({
+  tkRestoreDeepEqual,tkValidateBackupData,
   navigator:{onLine:true},ac:()=>({auth:{currentUser:active}}),clearSensitiveLocalCache:()=>{},
   getAuthTok:async()=>{if(switchAt==='id')switchUser();return idToken;},getAppCheckTok:async()=>{if(switchAt==='app')switchUser();return appCheck;},
   tkCloudPathUrl:()=> 'https://synthetic.invalid/key',S0:x=>'synthetic/'+x,pr:x=>x,Yue:{databaseURL:'https://synthetic.invalid'},Xue:'synthetic/root',
