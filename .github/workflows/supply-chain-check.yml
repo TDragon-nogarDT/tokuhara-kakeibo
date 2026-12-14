@@ -30,6 +30,12 @@ jobs:
       - name: Check JavaScript syntax and application version
         run: node ci/check-app.mjs
 
+      - name: Link reviewed public module graph without execution
+        run: node --experimental-vm-modules ci/check-module-graph.mjs
+
+      - name: Check asset analysis regressions
+        run: node ci/check-asset-analysis.mjs
+
       - name: Check finance regression smoke tests
         run: node ci/check-finance.mjs
 
@@ -98,6 +104,9 @@ jobs:
           test ! -e /tmp/kakeibo-wrong-config
           node ci/build-staging.mjs . /tmp/kakeibo-staging-test
           node ci/check-app.mjs /tmp/kakeibo-staging-test/public
+          node --experimental-vm-modules ci/check-module-graph.mjs /tmp/kakeibo-staging-test/public --exact
+          node ci/check-finance.mjs /tmp/kakeibo-staging-test/public
+          node ci/check-asset-analysis.mjs /tmp/kakeibo-staging-test/public
           node ci/check-income.mjs /tmp/kakeibo-staging-test/public/index.html
           node ci/check-auth.mjs /tmp/kakeibo-staging-test/public/index.html
           node ci/check-rest-auth.mjs /tmp/kakeibo-staging-test/public/index.html
