@@ -7,8 +7,8 @@ const root=process.argv[2]||'.';
 const m=await import(pathToFileURL(path.resolve(root,'local-cache.mjs')).href);
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 assert.equal(html.split('import { cacheKeyForAuth, clearSensitiveCache, writeVerifiedCache, readCachedValue, writeMonthCache, clearRestoredCache } from "./local-cache.mjs";').length,2);
-assert.equal(html.split('writeVerifiedCache(()=>localStorage,localKey,key,value);').length,3);
-assert(html.includes('const local=readCachedValue(()=>localStorage,localKey);'));
+assert.equal(html.split('writeVerifiedCache(()=>localStorage,localKey,key,value)').length,3);
+assert(html.includes('readCache:localKey=>readCachedValue(()=>localStorage,localKey)'));
 assert(html.includes('writeMonthCache(()=>localStorage,cacheKey,encoded);'));
 assert(html.includes('tkCloudBaselines.clear();\n clearRestoredCache(()=>localStorage);'));
 function storage(entries){
