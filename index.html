@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta http-equiv="Content-Security-Policy" content="base-uri 'none'; object-src 'none'; form-action 'self'; upgrade-insecure-requests; script-src     'self' https://www.gstatic.com https://www.google.com https://apis.google.com https://tokuhara-kakeibo-default-rtdb.firebaseio.com https://*.firebaseio.com https://*.firebasedatabase.app 'sha256-9vfnqO93LqPSdR4jPGOBR7Mcxc2KtG38JKLvyybjv6U=' 'sha256-jzWxbxaw9fmYDf4OUi1cF48YQPCQZZNk402yJxY0Qiw=' 'sha256-T7xwzIZW71sLWomHO7YcpBnBMeMht/WmSLjM2LZO2yY=' 'sha256-warGs0E7XUWzQ3hxGJEPeC2zFvaFmv3UcPcpkOf1sPo='; script-src-attr 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="base-uri 'none'; object-src 'none'; form-action 'self'; upgrade-insecure-requests; script-src     'self' https://www.gstatic.com https://www.google.com https://apis.google.com https://tokuhara-kakeibo-default-rtdb.firebaseio.com https://*.firebaseio.com https://*.firebasedatabase.app 'sha256-9vfnqO93LqPSdR4jPGOBR7Mcxc2KtG38JKLvyybjv6U=' 'sha256-jzWxbxaw9fmYDf4OUi1cF48YQPCQZZNk402yJxY0Qiw=' 'sha256-T7xwzIZW71sLWomHO7YcpBnBMeMht/WmSLjM2LZO2yY=' 'sha256-Q0IMl8nUFIl7pPedMhfg76kIO+g/qqYb26iV60fKuB4='; script-src-attr 'none'" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -3114,7 +3114,7 @@ function xde(){var S1,E1;const[bgAnim,setBgAnim]=A.useState(()=>BgOn()),[t,e]=A.
     // A subscription is a hint, not an authoritative read or permission to replace an open draft.
     // Do not change the displayed data, cache or CAS baseline.
     if(raw===tkMonthLoaded.current.raw)return;
-    W("共同費の変更を検知しました。編集中の内容を確認し、画面全体を再読み込みしてください。");
+    W("共同費の変更を検知しました。編集中の内容を控え、画面全体を再読み込みしてください。");
   };
   const Qe=Sle(ic(F.db,S0(pr(month))),snapshot=>{
     if(!isCurrent())return;
@@ -3178,7 +3178,7 @@ function xde(){var S1,E1;const[bgAnim,setBgAnim]=A.useState(()=>BgOn()),[t,e]=A.
     if(verified.raw!==encoded)throw Error("保存後の月次データが一致しません。別端末の更新を確認してください");
     const cacheKey=tokLocalCacheKey(pr(month));
     writeMonthCache(()=>localStorage,cacheKey,encoded);
-    if(tkMonthLoaded.current===baseline){tkMonthLoaded.current={month,raw:encoded};O(nextProtected);}
+    if(tkMonthLoaded.current===baseline){tkMonthLoaded.current={month,raw:encoded};W("");O(nextProtected);}
     const stamp={name:i(t==null?void 0:t.email),time:Date.now()};
     r(stamp);fr("tokuhara-last-update-v1",JSON.stringify(stamp)).catch(()=>{});
     le(new Date);
