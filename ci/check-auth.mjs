@@ -70,6 +70,14 @@ if(staging){
   const bad=aiSetup(opts);await assert.rejects(()=>bad.run(expr));assert.equal(bad.requests.length,1);
  }
 }
+// Monthly insight special-expense records must not export free-text names or memos.
+const start=html.indexOf('spList=vg.filter(tt=>tt.special).map(');
+const end=html.indexOf(',sa={};',start);
+assert(start>=0&&end>start&&html.indexOf('spList=vg.filter(tt=>tt.special).map(',start+1)===-1);
+const expression=html.slice(start+'spList='.length,end);
+const anonymized=vm.runInNewContext(expression,{vg:[{special:true,name:'PRIVATE_NAME',memo:'PRIVATE_MEMO',category:'food',total:123},{special:false,name:'PRIVATE_NORMAL',category:'food',total:999}],xu:k=>k});
+assert.deepEqual(JSON.parse(JSON.stringify(anonymized)),[{カテゴリ:'food',合計:123}]);
+assert(!JSON.stringify(anonymized).includes('PRIVATE'));
 const validators=aiSetup();
 for(const type of ['image/jpeg','image/png','image/gif','image/webp','application/pdf'])assert.doesNotThrow(()=>validators.run('tkValidateAiFile('+JSON.stringify({type,size:14*1024*1024})+')'));
 for(const file of [{type:'image/svg+xml',size:1},{type:'image/jpeg',size:0},{type:'application/pdf',size:14*1024*1024+1},{}])assert.throws(()=>validators.run('tkValidateAiFile('+JSON.stringify(file)+')'));
