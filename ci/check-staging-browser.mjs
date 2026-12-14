@@ -37,21 +37,19 @@ try{
    await page.locator('input[type=password]').waitFor({state:'visible',timeout:10000});
    assert.equal(await page.getByRole('button',{name:'ログイン',exact:true}).count(),1);
    assert.match(await page.title(),/検証環境.*BACKUP-TRANSPORT-RC1-STAGING/);
+   await page.waitForFunction(()=>!!navigator.serviceWorker.controller,null,{timeout:15000});
    const state=await page.evaluate(async()=>{
-    await navigator.serviceWorker.ready;
     return {version:window.APP_VERSION,ribbon:getComputedStyle(document.body,'::after').content,manifest:JSON.parse(decodeURIComponent(document.querySelector('link[rel=manifest]').href.split(',').slice(1).join(',')))};
    });
    assert.equal(state.version,'v2026.12.15.BACKUP-TRANSPORT-RC1-STAGING');
    assert.match(state.ribbon,/本番データは使用しない/);
    assert.equal(state.manifest.start_url,'/');assert.equal(state.manifest.display,'standalone');
-   await page.waitForFunction(()=>!!navigator.serviceWorker.controller,{timeout:15000});
    const expected='tokuhara-kakeibo-staging-'+state.version;
    const snapshot=()=>page.evaluate(async name=>({names:await caches.keys(),urls:(await (await caches.open(name)).keys()).map(r=>r.url)}),expected);
    let cache=await snapshot();
    assert.deepEqual(cache.names,[expected]);
    assert.deepEqual(cache.urls.sort(),shellPaths.map(p=>new URL(p,base+'/').href).sort());
-   await page.evaluate(async()=>{await caches.open('tokuhara-kakeibo-staging-v2026.12.01.OLD-STAGING');await caches.open('unrelated-cache')});
-   // New context covers clean install; activation cleanup of old cache is tested in VM, not simulated by changing live worker.
+   // Fresh browser only; old-cache migration remains covered by the VM regression test.
    await context.setOffline(true);
    const count=hits.length;
    await page.reload({waitUntil:'load',timeout:30000});
