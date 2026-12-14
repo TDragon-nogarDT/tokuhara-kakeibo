@@ -65,6 +65,9 @@ jobs:
           TZ=Asia/Tokyo node ci/check-export-calendar.mjs
           TZ=UTC node ci/check-export-calendar.mjs
 
+      - name: Check backup integrity module
+        run: node ci/check-backup-integrity.mjs
+
       - name: Test isolated staging build without credentials
         env:
           STAGING_CLIENT_CONFIG: '{"firebase":{"apiKey":"AIzaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","authDomain":"tokuhara-kakeibo-staging.firebaseapp.com","databaseURL":"https://tokuhara-kakeibo-staging-default-rtdb.asia-southeast1.firebasedatabase.app","projectId":"tokuhara-kakeibo-staging","storageBucket":"tokuhara-kakeibo-staging.firebasestorage.app","messagingSenderId":"930014725370","appId":"1:930014725370:web:aaaaaaaaaaaaaaaa","measurementId":"G-TEST1234"},"recaptchaSiteKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}'
@@ -85,6 +88,7 @@ jobs:
           node ci/check-rest-auth.mjs /tmp/kakeibo-staging-test/public/index.html
           node ci/check-auth-session.mjs /tmp/kakeibo-staging-test/public/index.html
           node ci/check-backup.mjs /tmp/kakeibo-staging-test/public/index.html
+          node ci/check-backup-integrity.mjs /tmp/kakeibo-staging-test/public
           node ci/check-sw.mjs /tmp/kakeibo-staging-test/public/sw.js
           node ci/check-source-layout.mjs /tmp/kakeibo-staging-test/public
           node ci/check-source-boundaries.mjs /tmp/kakeibo-staging-test/public/index.html
