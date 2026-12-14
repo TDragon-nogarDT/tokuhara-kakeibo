@@ -23,10 +23,11 @@ const session=extract('// Authentication boundary:','function tkWriteBaselineKey
 const cloud=extract('function tkCloudGetState(key){','function Dt(key){');
 const month=extract('function tkGetMonthCasState(month){','// Full restoration must be atomic');
 const restore=extract('async function tkExportBackupSnapshot(meta={}){','function xde(){');
+assert.equal(html.split('import { exportBackupSnapshot, prepareRestoreBackup, restoreBackupAtomically } from "./backup-transport.mjs";').length,2);
 const validBackup={schemaVersion:1,'tokuhara-master-v2':JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}), 'tokuhara-month-2026-01-v2':JSON.stringify({variableExpenses:[]})};
 const existing={'tokuhara-master-v2':JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}), 'tokuhara-month-2026-01-v2':JSON.stringify({variableExpenses:[{id:'synthetic'}]})};
-function context({appCheck=null,idToken='synthetic-id',kind='cloud',overridePrepare=false,switchAt=null,restoreOutcome=null}={}){
- const requests=[];let saved='old',root=existing,active={uid:'A'},cacheWrites=0,backups=[];
+function context({appCheck=null,idToken='synthetic-id',kind='cloud',overridePrepare=false,switchAt=null,restoreOutcome=null,storageFailure=false}={}){
+ const requests=[],trace=[],baselines=new Map([['user:key','old']]),cache=new Map([['fb2_A_key','cached'],['fb_key','legacy'],['theme','dark']]);let saved='old',root=existing,active={uid:'A'},cacheWrites=0,backups=[];
  const switchUser=()=>{active={uid:'B'};};
  const ctx=vm.createContext({
   createAuthSession,exportBackupSnapshot,prepareRestoreBackup,restoreBackupAtomically,writeVerifiedCache,clearRestoredCache,readCloudState,saveCloudRecord,readMonthCasState,putMonthCasState,
@@ -34,13 +35,13 @@ function context({appCheck=null,idToken='synthetic-id',kind='cloud',overridePrep
   navigator:{onLine:true},ac:()=>({auth:{currentUser:active}}),clearSensitiveLocalCache:()=>{},
   getAuthTok:async()=>{if(switchAt==='id')switchUser();return idToken;},getAppCheckTok:async()=>{if(switchAt==='app')switchUser();return appCheck;},
   tkCloudPathUrl:()=> 'https://synthetic.invalid/key',S0:x=>'synthetic/'+x,pr:x=>x,Yue:{databaseURL:'https://synthetic.invalid'},Xue:'synthetic/root',
-  tkWriteBaselineKey:()=> 'user:key',tkCloudBaselines:new Map([['user:key','old']]),tokLocalCacheKey:()=> 'fb2_'+active.uid+'_key',
-  localStorage:{length:0,removeItem(){},setItem(){cacheWrites++;}},sessionStorage:{setItem(k,v){backups.push([k,JSON.parse(v)]);}},backup:validBackup,
+  tkWriteBaselineKey:()=> 'user:key',tkCloudBaselines:baselines,tokLocalCacheKey:()=> 'fb2_'+active.uid+'_key',
+  localStorage:{get length(){return cache.size},key:i=>[...cache.keys()][i]??null,removeItem(k){trace.push('clear:'+k);cache.delete(k)},setItem(){cacheWrites++;}},sessionStorage:{setItem(k,v){trace.push('backup');if(storageFailure)throw Error('synthetic quota exceeded');backups.push([k,JSON.parse(v)]);}},backup:validBackup,
   fetch:async(url,options)=>{
    requests.push({url,options});
    assert.equal(options.cache,'no-store');
    assert.equal(options.headers['X-Firebase-AppCheck'],'synthetic-appcheck');
-   const method=options.method||'GET';
+   const method=options.method||'GET';trace.push(method);
    if(method==='PUT'){assert.equal(options.headers['if-match'],'synthetic-etag');if(kind==='restore'){if(restoreOutcome==='conflict')return {ok:false,status:412};root=JSON.parse(options.body);if(restoreOutcome==='extra')root['tokuhara-extra-v1']='{}';if(restoreOutcome==='network')throw Error('synthetic connection lost');}else saved=JSON.parse(options.body);}
    else assert.equal(options.headers['X-Firebase-ETag'],'true');
    if(method==='PUT'&&switchAt==='put')switchUser();
@@ -50,7 +51,7 @@ function context({appCheck=null,idToken='synthetic-id',kind='cloud',overridePrep
  vm.runInContext(session+cloud+month+restore,ctx);
  vm.runInContext('tkObserveAuthSession(ac().auth.currentUser)',ctx);
  if(overridePrepare)vm.runInContext('tkPrepareRestoreBackup=async()=>({current:{data:{},etag:"synthetic-etag"},target:{x:"new"},url:"https://synthetic.invalid",appCheck:null})',ctx);
- return {requests,backups,switchUser,cacheWrites:()=>cacheWrites,run:expr=>vm.runInContext(expr,ctx,{timeout:1000})};
+ return {requests,backups,trace,baselines,cache,switchUser,cacheWrites:()=>cacheWrites,run:expr=>vm.runInContext(expr,ctx,{timeout:1000})};
 }
 const gets=['tkCloudGetState("key")','tkGetMonthCasState("2026-01")','tkPrepareRestoreBackup(backup)'];
 for(const expr of gets){
@@ -73,6 +74,14 @@ const ok={appCheck:'synthetic-appcheck'};
 const c=context(ok);await c.run('tkCloudCasSave("key","new")');assert.equal(c.requests.length,3);
 const m=context(ok);await m.run('tkGetMonthCasState("2026-01").then(state=>tkPutMonthCasState(state,"new"))');assert.equal(m.requests.length,2);
 const r=context({...ok,kind:'restore'});await r.run('tkRestoreBackupAtomically(backup)');assert.equal(r.requests.length,3);
+assert.deepEqual(r.trace,['GET','backup','PUT','GET','clear:fb_key','clear:fb2_A_key']);
+assert.equal(r.baselines.size,0);assert.deepEqual([...r.cache],[['theme','dark']]);
+assert.equal(r.backups.length,1);assert.equal(r.backups[0][0],'tokuhara_pre_restore_backup');
+assert.deepEqual(JSON.parse(r.requests[1].options.body),Object.fromEntries(Object.entries(validBackup).filter(([k])=>k!=='schemaVersion')));
+const quota=context({...ok,kind:'restore',storageFailure:true});
+await assert.rejects(()=>quota.run('tkRestoreBackupAtomically(backup)'),/quota exceeded/);
+assert.deepEqual(quota.trace,['GET','backup']);assert.equal(quota.requests.length,1);
+assert.equal(quota.baselines.size,1);assert.equal(quota.cache.size,3);
 // Identical restore must not send a PUT or write a pre-restore backup.
 const noop=context({...ok,kind:'restore'});
 await noop.run('tkRestoreBackupAtomically('+JSON.stringify({schemaVersion:1,...existing})+')');
@@ -101,6 +110,7 @@ for(const [restoreOutcome,expectedCount,message] of [['conflict',2,/別端末/],
  const t=context({...ok,kind:'restore',restoreOutcome});
  await assert.rejects(()=>t.run('tkRestoreBackupAtomically(backup)'),message);
  assert.equal(t.requests.length,expectedCount);assert.equal(t.backups.length,1);
+ assert.equal(t.baselines.size,1);assert.equal(t.cache.size,3);assert(!t.trace.some(s=>s.startsWith('clear:')));
  assert.equal(t.backups[0][1]['tokuhara-month-2026-01-v2'],existing['tokuhara-month-2026-01-v2']);
 }
 console.log('PASS: protected REST auth, session boundaries, normal CAS, restore conflict and ambiguous result handling, full readback verification');
