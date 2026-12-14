@@ -1,15 +1,20 @@
 // Test the actual bundled backup export using a synthetic household snapshot.
 import fs from 'node:fs';
 import vm from 'node:vm';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
-const html=fs.readFileSync(process.argv[2]||'index.html','utf8');
+const file=process.argv[2]||'index.html';
+const html=fs.readFileSync(file,'utf8');
+assert.equal(html.split('import { tkRestoreDeepEqual, tkValidateBackupData } from "./backup-integrity.mjs";').length,2);
+const {tkRestoreDeepEqual,tkValidateBackupData}=await import(pathToFileURL(path.resolve(path.dirname(file),'backup-integrity.mjs')).href);
 function extract(a,b){
  const start=html.indexOf(a),end=html.indexOf(b,start+a.length);
  assert(start>=0&&end>start&&html.indexOf(a,start+1)===-1,'Review backup test anchor: '+a);
  return html.slice(start,end);
 }
 const session=extract('// Authentication boundary:','function tkWriteBaselineKey(key)');
-const source=extract('function tkRestoreDeepEqual(a,b){','async function tkRestoreBackupAtomically(backup)');
+const source=extract('async function tkExportBackupSnapshot(meta={}){','async function tkRestoreBackupAtomically(backup)');
 const root={
  'tokuhara-master-v2':JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}),
  'tokuhara-month-2025-12-v2':JSON.stringify({variableExpenses:[]}),
@@ -25,6 +30,7 @@ function setup({data=root,online=true,id='synthetic-id',app='synthetic-app',etag
  let active={uid:'A'};const requests=[];
  const switchUser=()=>{active={uid:'B'};};
  const ctx=vm.createContext({
+  tkRestoreDeepEqual,tkValidateBackupData,
   ac:()=>({auth:{currentUser:active}}),clearSensitiveLocalCache(){},tkCloudBaselines:new Map(),
   navigator:{onLine:online},Xue:'households/synthetic/data',Yue:{databaseURL:'https://synthetic.invalid'},
   getAuthTok:async()=>{if(switchAt==='id')switchUser();return id;},
