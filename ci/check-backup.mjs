@@ -53,5 +53,28 @@ for(const options of [{online:false},{id:null},{app:null},{switchAt:'id'},{switc
 for(const options of [{etag:null},{status:403},{switchAt:'body'},{data:null},{data:[]},{data:{}},{data:{'tokuhara-master-v2':root['tokuhara-master-v2']}},{data:{...root,'tokuhara-master-v2':'{}'}},{data:{...root,'tokuhara-month-2026-13-v2':'{}'}},{data:{...root,'personal_2026-02_sae':'{}'}},{data:{...root,'tokuhara-future-extension-v1':'bad'}},{data:{...root,'unknown':'{}'}},{data:{...root,'tokuhara-future-extension-v1':{}}}]){
  const t=setup(options);await assert.rejects(()=>t.run('tkExportBackupSnapshot()'));assert.equal(t.requests.length,1);
 }
+// Shared structural validation must reject invalid known records before a restore GET.
+for(const [key,value] of [
+ ['tokuhara-month-2026-01-v2','{"variableExpenses":[],"fixedOverrides":[]}'],
+ ['tokuhara-asset-master-v1','{"accounts":{}}'],
+ ['tokuhara-asset-2026-01-v1','{"balances":[]}'],
+ ['tokuhara-locked-v1','["2026-13"]'],
+ ['tokuhara-events-v1','{}'],
+ ['tokuhara-addons-advance-donation-v1','{"schema":1,"advances":[],"donations":[]}'],
+ ['tokuhara-invalid/key','{}']
+]){
+ const bad={...backup,[key]:value};
+ const t=setup();await assert.rejects(()=>t.run('tkPrepareRestoreBackup('+JSON.stringify(bad)+')'));assert.equal(t.requests.length,0);
+ const e=setup({data:{...root,[key]:value}});await assert.rejects(()=>e.run('tkExportBackupSnapshot()'));assert.equal(e.requests.length,1);
+}
+const partialFlag=setup();await assert.rejects(()=>partialFlag.run('tkPrepareRestoreBackup('+JSON.stringify({...backup,_addonBackupStatus:'incomplete'})+')'));assert.equal(partialFlag.requests.length,0);
+for(const key of ['tokuhara-locked-v1','tokuhara-events-v1','tokuhara-addons-advance-donation-v1','tokuhara-asset-master-v1','personal_2026-01_tocchan']){
+ const partial={...backup};delete partial[key];const t=setup();
+ await assert.rejects(()=>t.run('tkPrepareRestoreBackup('+JSON.stringify(partial)+')'),/既存データのキー/);assert.equal(t.requests.length,1);
+}
+// Unrecognized extension absent in an older file is preserved, not deleted.
+const legacy={...backup};delete legacy['tokuhara-future-extension-v1'];
+const older=setup();const preserved=await older.run('tkPrepareRestoreBackup('+JSON.stringify(legacy)+')');
+assert.equal(preserved.target['tokuhara-future-extension-v1'],root['tokuhara-future-extension-v1']);
 assert(html.includes('const k=async m=>tkExportBackupSnapshot(m),g=async()=>{'));
 console.log('PASS: one authenticated root read, all stored months/extensions retained, backup round trip, incomplete/malformed/auth-changing reads rejected');
