@@ -87,3 +87,4 @@ jobs:
         run: |
           set -euo pipefail
           node ci/staging-release-cli.mjs verify "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
+          node ci/check-staging-http.mjs "$RUNNER_TEMP/staging-manifest.json" "$RUNNER_TEMP/staging-verified-public" "$GITHUB_SHA"
