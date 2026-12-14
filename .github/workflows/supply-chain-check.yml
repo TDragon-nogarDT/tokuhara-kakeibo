@@ -45,6 +45,9 @@ jobs:
       - name: Check auth session boundary regression tests
         run: node ci/check-auth-session.mjs
 
+      - name: Check backup root snapshot regression tests
+        run: node ci/check-backup.mjs
+
       - name: Test isolated staging build without credentials
         env:
           STAGING_CLIENT_CONFIG: '{"firebase":{"apiKey":"AIzaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","authDomain":"tokuhara-kakeibo-staging.firebaseapp.com","databaseURL":"https://tokuhara-kakeibo-staging-default-rtdb.asia-southeast1.firebasedatabase.app","projectId":"tokuhara-kakeibo-staging","storageBucket":"tokuhara-kakeibo-staging.firebasestorage.app","messagingSenderId":"930014725370","appId":"1:930014725370:web:aaaaaaaaaaaaaaaa","measurementId":"G-TEST1234"},"recaptchaSiteKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}'
@@ -64,6 +67,7 @@ jobs:
           node ci/check-auth.mjs /tmp/kakeibo-staging-test/public/index.html
           node ci/check-rest-auth.mjs /tmp/kakeibo-staging-test/public/index.html
           node ci/check-auth-session.mjs /tmp/kakeibo-staging-test/public/index.html
+          node ci/check-backup.mjs /tmp/kakeibo-staging-test/public/index.html
           node security/check-supply-chain.mjs /tmp/kakeibo-staging-test/public/index.html
           if node ci/build-staging.mjs . /tmp/kakeibo-staging-test; then
             echo "Overwrite unexpectedly succeeded"; exit 1
