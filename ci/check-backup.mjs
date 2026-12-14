@@ -1,0 +1,57 @@
+// Test the actual bundled backup export using a synthetic household snapshot.
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const html=fs.readFileSync(process.argv[2]||'index.html','utf8');
+function extract(a,b){
+ const start=html.indexOf(a),end=html.indexOf(b,start+a.length);
+ assert(start>=0&&end>start&&html.indexOf(a,start+1)===-1,'Review backup test anchor: '+a);
+ return html.slice(start,end);
+}
+const session=extract('// Authentication boundary:','function tkWriteBaselineKey(key)');
+const source=extract('function tkRestoreDeepEqual(a,b){','async function tkRestoreBackupAtomically(backup)');
+const root={
+ 'tokuhara-master-v2':JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}),
+ 'tokuhara-month-2025-12-v2':JSON.stringify({variableExpenses:[]}),
+ 'tokuhara-month-2031-01-v2':JSON.stringify({variableExpenses:[]}),
+ 'personal_2026-01_tocchan':JSON.stringify({expenses:[]}),
+ 'tokuhara-asset-master-v1':JSON.stringify({accounts:[]}),
+ 'tokuhara-asset-2026-01-v1':JSON.stringify({balances:{}}),
+ 'tokuhara-locked-v1':'[]','tokuhara-events-v1':'[]',
+ 'tokuhara-addons-advance-donation-v1':JSON.stringify({schema:2,advances:[],donations:[]}),
+ 'tokuhara-init-v2':'1','tokuhara-future-extension-v1':'{}'
+};
+function setup({data=root,online=true,id='synthetic-id',app='synthetic-app',etag='synthetic-etag',status=200,switchAt=null}={}){
+ let active={uid:'A'};const requests=[];
+ const switchUser=()=>{active={uid:'B'};};
+ const ctx=vm.createContext({
+  ac:()=>({auth:{currentUser:active}}),clearSensitiveLocalCache(){},tkCloudBaselines:new Map(),
+  navigator:{onLine:online},Xue:'households/synthetic/data',Yue:{databaseURL:'https://synthetic.invalid'},
+  getAuthTok:async()=>{if(switchAt==='id')switchUser();return id;},
+  getAppCheckTok:async()=>{if(switchAt==='app')switchUser();return app;},
+  fetch:async(url,options)=>{
+   requests.push({url,options});
+   assert.equal(url,'https://synthetic.invalid/households/synthetic/data.json?auth=synthetic-id');
+   assert.equal(options.method||'GET','GET');assert.equal(options.cache,'no-store');
+   assert.equal(options.headers['X-Firebase-AppCheck'],'synthetic-app');assert.equal(options.headers['X-Firebase-ETag'],'true');
+   return {ok:status===200,status,headers:{get:()=>etag},json:async()=>{if(switchAt==='body')switchUser();return structuredClone(data);}};
+  }
+ });
+ vm.runInContext(session+source,ctx);vm.runInContext('tkObserveAuthSession(ac().auth.currentUser)',ctx);
+ return {requests,run:expr=>vm.runInContext(expr,ctx,{timeout:1000})};
+}
+const normal=setup();const backup=await normal.run('tkExportBackupSnapshot()');
+assert.equal(normal.requests.length,1);assert.equal(backup.schemaVersion,1);assert.equal(backup._version,2);assert(Number.isFinite(Date.parse(backup._date)));
+assert.deepEqual(Object.fromEntries(Object.entries(backup).filter(([k])=>!k.startsWith('_')&&k!=='schemaVersion')),root);
+assert.equal(backup._autoBackupBefore,undefined);
+const pre=await normal.run('tkExportBackupSnapshot({_autoBackupBefore:true})');assert.equal(pre._autoBackupBefore,true);
+const target=await normal.run('tkPrepareRestoreBackup('+JSON.stringify(backup)+')');
+assert.deepEqual(JSON.parse(JSON.stringify(target.target)),root);assert.equal(normal.requests.length,3);
+for(const options of [{online:false},{id:null},{app:null},{switchAt:'id'},{switchAt:'app'}]){
+ const t=setup(options);await assert.rejects(()=>t.run('tkExportBackupSnapshot()'));assert.equal(t.requests.length,0);
+}
+for(const options of [{etag:null},{status:403},{switchAt:'body'},{data:null},{data:[]},{data:{}},{data:{'tokuhara-master-v2':root['tokuhara-master-v2']}},{data:{...root,'tokuhara-master-v2':'{}'}},{data:{...root,'tokuhara-month-2026-13-v2':'{}'}},{data:{...root,'personal_2026-02_sae':'{}'}},{data:{...root,'tokuhara-future-extension-v1':'bad'}},{data:{...root,'unknown':'{}'}},{data:{...root,'tokuhara-future-extension-v1':{}}}]){
+ const t=setup(options);await assert.rejects(()=>t.run('tkExportBackupSnapshot()'));assert.equal(t.requests.length,1);
+}
+assert(html.includes('const k=async m=>tkExportBackupSnapshot(m),g=async()=>{'));
+console.log('PASS: one authenticated root read, all stored months/extensions retained, backup round trip, incomplete/malformed/auth-changing reads rejected');
