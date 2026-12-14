@@ -6,6 +6,7 @@ import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const file=process.argv[2]||'index.html';
 const html=fs.readFileSync(file,'utf8');
+const {writeVerifiedCache,clearRestoredCache}=await import(pathToFileURL(path.resolve(path.dirname(file),'local-cache.mjs')).href);
 const {createAuthSession}=await import(pathToFileURL(path.resolve(path.dirname(file),'auth-session.mjs')).href);
 assert.equal(html.split('import { createAuthSession } from "./auth-session.mjs";').length,2);
 const {tkRestoreDeepEqual,tkValidateBackupData}=await import(pathToFileURL(path.resolve(path.dirname(file),'backup-integrity.mjs')).href);
@@ -24,7 +25,7 @@ function context({appCheck=null,idToken='synthetic-id',kind='cloud',overridePrep
  const requests=[];let saved='old',root=existing,active={uid:'A'},cacheWrites=0,backups=[];
  const switchUser=()=>{active={uid:'B'};};
  const ctx=vm.createContext({
-  createAuthSession,
+  createAuthSession,writeVerifiedCache,clearRestoredCache,
   tkRestoreDeepEqual,tkValidateBackupData,
   navigator:{onLine:true},ac:()=>({auth:{currentUser:active}}),clearSensitiveLocalCache:()=>{},
   getAuthTok:async()=>{if(switchAt==='id')switchUser();return idToken;},getAppCheckTok:async()=>{if(switchAt==='app')switchUser();return appCheck;},
