@@ -8,18 +8,21 @@ function extract(a,b){
  assert(start>=0&&end>start&&html.indexOf(a,start+1)===-1,'Review REST test anchor: '+a);
  return html.slice(start,end);
 }
+const session=extract('// Authentication boundary:','function tkWriteBaselineKey(key)');
 const cloud=extract('async function tkCloudGetState(key){','async function Dt(key){');
 const month=extract('async function tkGetMonthCasState(month){','// Full restoration must be atomic');
 const restore=extract('function tkRestoreDeepEqual(a,b){','function xde(){');
 const validBackup={schemaVersion:1,'tokuhara-master-v2':JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}), 'tokuhara-month-2026-01-v2':JSON.stringify({variableExpenses:[]})};
 const existing={'tokuhara-master-v2':JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}), 'tokuhara-month-2026-01-v2':JSON.stringify({variableExpenses:[{id:'synthetic'}]})};
-function context({appCheck=null,idToken='synthetic-id',kind='cloud',overridePrepare=false}={}){
- const requests=[];let saved='old',root=existing;
+function context({appCheck=null,idToken='synthetic-id',kind='cloud',overridePrepare=false,switchAt=null}={}){
+ const requests=[];let saved='old',root=existing,active={uid:'A'},cacheWrites=0;
+ const switchUser=()=>{active={uid:'B'};};
  const ctx=vm.createContext({
-  navigator:{onLine:true},getAuthTok:async()=>idToken,getAppCheckTok:async()=>appCheck,
+  navigator:{onLine:true},ac:()=>({auth:{currentUser:active}}),clearSensitiveLocalCache:()=>{},
+  getAuthTok:async()=>{if(switchAt==='id')switchUser();return idToken;},getAppCheckTok:async()=>{if(switchAt==='app')switchUser();return appCheck;},
   tkCloudPathUrl:()=> 'https://synthetic.invalid/key',S0:x=>'synthetic/'+x,pr:x=>x,Yue:{databaseURL:'https://synthetic.invalid'},Xue:'synthetic/root',
-  tkWriteBaselineKey:()=> 'user:key',tkCloudBaselines:new Map([['user:key','old']]),tokLocalCacheKey:()=>null,
-  localStorage:{length:0,removeItem(){}},sessionStorage:{setItem(){}},backup:validBackup,
+  tkWriteBaselineKey:()=> 'user:key',tkCloudBaselines:new Map([['user:key','old']]),tokLocalCacheKey:()=> 'fb2_'+active.uid+'_key',
+  localStorage:{length:0,removeItem(){},setItem(){cacheWrites++;}},sessionStorage:{setItem(){}},backup:validBackup,
   fetch:async(url,options)=>{
    requests.push({url,options});
    assert.equal(options.cache,'no-store');
@@ -27,12 +30,14 @@ function context({appCheck=null,idToken='synthetic-id',kind='cloud',overridePrep
    const method=options.method||'GET';
    if(method==='PUT'){assert.equal(options.headers['if-match'],'synthetic-etag');if(kind==='restore')root=JSON.parse(options.body);else saved=JSON.parse(options.body);}
    else assert.equal(options.headers['X-Firebase-ETag'],'true');
-   return {ok:true,status:200,headers:{get:key=>key==='ETag'?'synthetic-etag':null},json:async()=>kind==='restore'?root:saved};
+   if(method==='PUT'&&switchAt==='put')switchUser();
+   return {ok:true,status:200,headers:{get:key=>key==='ETag'?'synthetic-etag':null},json:async()=>{if(method==='GET'&&switchAt==='get')switchUser();return kind==='restore'?root:saved;}};
   }
  });
- vm.runInContext(cloud+month+restore,ctx);
+ vm.runInContext(session+cloud+month+restore,ctx);
+ vm.runInContext('tkObserveAuthSession(ac().auth.currentUser)',ctx);
  if(overridePrepare)vm.runInContext('tkPrepareRestoreBackup=async()=>({current:{data:{},etag:"synthetic-etag"},target:{x:"new"},url:"https://synthetic.invalid",appCheck:null})',ctx);
- return {requests,run:expr=>vm.runInContext(expr,ctx,{timeout:1000})};
+ return {requests,switchUser,cacheWrites:()=>cacheWrites,run:expr=>vm.runInContext(expr,ctx,{timeout:1000})};
 }
 const gets=['tkCloudGetState("key")','tkGetMonthCasState("2026-01")','tkPrepareRestoreBackup(backup)'];
 for(const expr of gets){
@@ -55,4 +60,23 @@ const ok={appCheck:'synthetic-appcheck'};
 const c=context(ok);await c.run('tkCloudCasSave("key","new")');assert.equal(c.requests.length,3);
 const m=context(ok);await m.run('tkGetMonthCasState("2026-01").then(state=>tkPutMonthCasState(state,"new"))');assert.equal(m.requests.length,2);
 const r=context({...ok,kind:'restore'});await r.run('tkRestoreBackupAtomically(backup)');assert.equal(r.requests.length,3);
-console.log('PASS: protected REST reads and writes stop before fetch without App Check; authenticated CAS and restore paths retained');
+// A UID change while credentials are obtained prevents all three initial REST reads.
+for(const expr of gets)for(const switchAt of ['id','app']){
+ const t=context({...ok,switchAt});
+ await assert.rejects(()=>t.run(expr),/認証状態/);assert.equal(t.requests.length,0);
+}
+// A UID change while the GET body is being decoded prevents all writes.
+for(const [expr,kind] of [['tkCloudCasSave("key","new")','cloud'],['tkGetMonthCasState("2026-01").then(state=>tkPutMonthCasState(state,"new"))','cloud'],['tkRestoreBackupAtomically(backup)','restore']]){
+ const t=context({...ok,kind,switchAt:'get'});
+ await assert.rejects(()=>t.run(expr),/認証状態/);assert.equal(t.requests.length,1);assert.equal(t.cacheWrites(),0);
+}
+// An already obtained month state cannot be used after switching users.
+const old=context(ok);const oldState=await old.run('tkGetMonthCasState("2026-01")');
+old.run('globalThis.oldState='+JSON.stringify(oldState));old.switchUser();
+await assert.rejects(()=>old.run('tkPutMonthCasState(oldState,"new")'),/認証状態/);assert.equal(old.requests.length,1);
+// An in-flight PUT may have reached the server: reject without another read or cache write.
+for(const [expr,kind] of [['tkCloudCasSave("key","new")','cloud'],['tkGetMonthCasState("2026-01").then(state=>tkPutMonthCasState(state,"new"))','cloud'],['tkRestoreBackupAtomically(backup)','restore']]){
+ const t=context({...ok,kind,switchAt:'put'});
+ await assert.rejects(()=>t.run(expr),/認証状態/);assert.equal(t.requests.length,2);assert.equal(t.cacheWrites(),0);
+}
+console.log('PASS: protected REST auth, session changes before GET/PUT and after PUT, normal CAS and restore paths');
