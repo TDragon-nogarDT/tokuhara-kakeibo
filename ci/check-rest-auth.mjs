@@ -14,21 +14,21 @@ const month=extract('async function tkGetMonthCasState(month){','// Full restora
 const restore=extract('function tkRestoreDeepEqual(a,b){','function xde(){');
 const validBackup={schemaVersion:1,'tokuhara-master-v2':JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}), 'tokuhara-month-2026-01-v2':JSON.stringify({variableExpenses:[]})};
 const existing={'tokuhara-master-v2':JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}), 'tokuhara-month-2026-01-v2':JSON.stringify({variableExpenses:[{id:'synthetic'}]})};
-function context({appCheck=null,idToken='synthetic-id',kind='cloud',overridePrepare=false,switchAt=null}={}){
- const requests=[];let saved='old',root=existing,active={uid:'A'},cacheWrites=0;
+function context({appCheck=null,idToken='synthetic-id',kind='cloud',overridePrepare=false,switchAt=null,restoreOutcome=null}={}){
+ const requests=[];let saved='old',root=existing,active={uid:'A'},cacheWrites=0,backups=[];
  const switchUser=()=>{active={uid:'B'};};
  const ctx=vm.createContext({
   navigator:{onLine:true},ac:()=>({auth:{currentUser:active}}),clearSensitiveLocalCache:()=>{},
   getAuthTok:async()=>{if(switchAt==='id')switchUser();return idToken;},getAppCheckTok:async()=>{if(switchAt==='app')switchUser();return appCheck;},
   tkCloudPathUrl:()=> 'https://synthetic.invalid/key',S0:x=>'synthetic/'+x,pr:x=>x,Yue:{databaseURL:'https://synthetic.invalid'},Xue:'synthetic/root',
   tkWriteBaselineKey:()=> 'user:key',tkCloudBaselines:new Map([['user:key','old']]),tokLocalCacheKey:()=> 'fb2_'+active.uid+'_key',
-  localStorage:{length:0,removeItem(){},setItem(){cacheWrites++;}},sessionStorage:{setItem(){}},backup:validBackup,
+  localStorage:{length:0,removeItem(){},setItem(){cacheWrites++;}},sessionStorage:{setItem(k,v){backups.push([k,JSON.parse(v)]);}},backup:validBackup,
   fetch:async(url,options)=>{
    requests.push({url,options});
    assert.equal(options.cache,'no-store');
    assert.equal(options.headers['X-Firebase-AppCheck'],'synthetic-appcheck');
    const method=options.method||'GET';
-   if(method==='PUT'){assert.equal(options.headers['if-match'],'synthetic-etag');if(kind==='restore')root=JSON.parse(options.body);else saved=JSON.parse(options.body);}
+   if(method==='PUT'){assert.equal(options.headers['if-match'],'synthetic-etag');if(kind==='restore'){if(restoreOutcome==='conflict')return {ok:false,status:412};root=JSON.parse(options.body);if(restoreOutcome==='extra')root['tokuhara-extra-v1']='{}';if(restoreOutcome==='network')throw Error('synthetic connection lost');}else saved=JSON.parse(options.body);}
    else assert.equal(options.headers['X-Firebase-ETag'],'true');
    if(method==='PUT'&&switchAt==='put')switchUser();
    return {ok:true,status:200,headers:{get:key=>key==='ETag'?'synthetic-etag':null},json:async()=>{if(method==='GET'&&switchAt==='get')switchUser();return kind==='restore'?root:saved;}};
@@ -37,7 +37,7 @@ function context({appCheck=null,idToken='synthetic-id',kind='cloud',overridePrep
  vm.runInContext(session+cloud+month+restore,ctx);
  vm.runInContext('tkObserveAuthSession(ac().auth.currentUser)',ctx);
  if(overridePrepare)vm.runInContext('tkPrepareRestoreBackup=async()=>({current:{data:{},etag:"synthetic-etag"},target:{x:"new"},url:"https://synthetic.invalid",appCheck:null})',ctx);
- return {requests,switchUser,cacheWrites:()=>cacheWrites,run:expr=>vm.runInContext(expr,ctx,{timeout:1000})};
+ return {requests,backups,switchUser,cacheWrites:()=>cacheWrites,run:expr=>vm.runInContext(expr,ctx,{timeout:1000})};
 }
 const gets=['tkCloudGetState("key")','tkGetMonthCasState("2026-01")','tkPrepareRestoreBackup(backup)'];
 for(const expr of gets){
@@ -79,4 +79,11 @@ for(const [expr,kind] of [['tkCloudCasSave("key","new")','cloud'],['tkGetMonthCa
  const t=context({...ok,kind,switchAt:'put'});
  await assert.rejects(()=>t.run(expr),/認証状態/);assert.equal(t.requests.length,2);assert.equal(t.cacheWrites(),0);
 }
-console.log('PASS: protected REST auth, session changes before GET/PUT and after PUT, normal CAS and restore paths');
+// Restore conflict and ambiguous write outcomes must never initiate an automatic retry.
+for(const [restoreOutcome,expectedCount,message] of [['conflict',2,/別端末/],['network',2,/反映済みの可能性/],['extra',3,/読戻し検証/]]){
+ const t=context({...ok,kind:'restore',restoreOutcome});
+ await assert.rejects(()=>t.run('tkRestoreBackupAtomically(backup)'),message);
+ assert.equal(t.requests.length,expectedCount);assert.equal(t.backups.length,1);
+ assert.equal(t.backups[0][1]['tokuhara-month-2026-01-v2'],existing['tokuhara-month-2026-01-v2']);
+}
+console.log('PASS: protected REST auth, session boundaries, normal CAS, restore conflict and ambiguous result handling, full readback verification');
