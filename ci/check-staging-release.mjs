@@ -11,7 +11,7 @@ const site='tokuhara-kakeibo-staging';
 try{
  fs.mkdirSync(path.join(dir,'public'));
  for(const name of publicFiles)fs.writeFileSync(file(name),'synthetic '+name);
- const config={hosting:{site,public:'public',ignore:['firebase.json','**/.*','**/node_modules/**'],headers:[{source:'**/*.html',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'/sw.js',headers:[{key:'Cache-Control',value:'no-store'}]}]}};
+ const config={hosting:{site,public:'public',ignore:['firebase.json','**/.*','**/node_modules/**'],headers:[{source:'**/*.html',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'/sw.js',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'**/*.mjs',headers:[{key:'Cache-Control',value:'no-store'}]}]}};
  const configFile=path.join(dir,'firebase.json'),rc=path.join(dir,'.firebaserc');
  fs.writeFileSync(configFile,JSON.stringify(config));fs.writeFileSync(rc,JSON.stringify({projects:{default:site}}));
  const m=createManifest(dir,commit);assert.equal(Object.keys(m.files).length,publicFiles.length);
