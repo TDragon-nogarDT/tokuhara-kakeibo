@@ -31,11 +31,9 @@ jobs:
       - name: Verify production candidate without deploying it
         run: |
           set -euo pipefail
-          node security/check-line-endings.mjs index.html sw.js finance-core.mjs
-          node security/check-supply-chain.mjs index.html
-          node ci/check-app.mjs
-          node ci/check-finance.mjs
-          node ci/check-income.mjs
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node ci/check-release-suite.mjs source .
+          node ci/check-staging-release.mjs
       - name: Recover verified public staging client configuration
         run: |
           set -euo pipefail
@@ -59,20 +57,15 @@ jobs:
         run: |
           set -euo pipefail
           STAGING_CLIENT_CONFIG="$(cat "$RUNNER_TEMP/staging-client.json")" node ci/build-staging.mjs . "$RUNNER_TEMP/staging-build"
-          node ci/check-app.mjs "$RUNNER_TEMP/staging-build/public"
-          node ci/check-income.mjs "$RUNNER_TEMP/staging-build/public/index.html"
-          node security/check-supply-chain.mjs "$RUNNER_TEMP/staging-build/public/index.html"
-          python3 - <<'PY'
-          import json, os, pathlib
-          root = pathlib.Path(os.environ['RUNNER_TEMP'])/'staging-build'
-          assert set(x.name for x in (root/'public').iterdir()) == {'index.html','sw.js','finance-core.mjs','asset-phase2b.mjs','month-integrity.mjs','receipt-integrity.mjs','split-integrity.mjs','nextphase.html'}
-          config = json.loads((root/'firebase.json').read_text())
-          assert set(config) == {'hosting'} and config['hosting']['site'] == 'tokuhara-kakeibo-staging' and config['hosting']['public'] == 'public'
-          assert json.loads((root/'.firebaserc').read_text()) == {'projects':{'default':'tokuhara-kakeibo-staging'}}
-          print('PASS: Hosting-only destination and 8-file allowlist')
-          PY
+          node ci/check-release-suite.mjs staging "$RUNNER_TEMP/staging-build/public"
+          node ci/staging-release-cli.mjs manifest "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
       - name: Install pinned Firebase CLI before authentication
         run: npm install --global --no-audit --no-fund firebase-tools@15.38.1
+      - name: Recheck local release before authentication
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD --
+          node ci/staging-release-cli.mjs check "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
       - name: Authenticate using short-lived credentials
         id: auth
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
@@ -86,22 +79,11 @@ jobs:
         run: |
           set -euo pipefail
           test -f "$GOOGLE_APPLICATION_CREDENTIALS"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node ci/staging-release-cli.mjs check "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
           cd "$RUNNER_TEMP/staging-build"
           firebase deploy --only hosting --project tokuhara-kakeibo-staging --config firebase.json --non-interactive
-      - name: Verify all eight published files by SHA-256
+      - name: Verify every reviewed published file by SHA-256
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/staging-build/public"
-          for f in index.html sw.js finance-core.mjs asset-phase2b.mjs month-integrity.mjs receipt-integrity.mjs split-integrity.mjs nextphase.html; do
-            verified=false
-            for attempt in 1 2 3 4 5; do
-              if curl --fail --silent --show-error --max-time 20 "https://tokuhara-kakeibo-staging.web.app/$f?verify=$GITHUB_SHA-$attempt" -o "$RUNNER_TEMP/published-file" && cmp -s "$f" "$RUNNER_TEMP/published-file"; then
-                verified=true
-                break
-              fi
-              sleep 3
-            done
-            test "$verified" = true
-            echo "PASS: $f $(sha256sum "$f" | cut -d' ' -f1)"
-          done
-          echo "Verified staging deployment: $GITHUB_SHA"
+          node ci/staging-release-cli.mjs verify "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"

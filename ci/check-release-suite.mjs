@@ -1,0 +1,23 @@
+// Run the same reviewed regression suite against source or an isolated public directory.
+// No credentials, network or deployment commands.
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+const [mode,dir]=process.argv.slice(2);
+assert(['source','staging'].includes(mode)&&dir,'Usage: check-release-suite.mjs source|staging ROOT');
+const root=path.resolve(dir),repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const html=path.join(root,'index.html'),sw=path.join(root,'sw.js');
+const run=(script,args=[],flags=[],env={})=>{
+ console.log('CHECK '+script+(env.TZ?' TZ='+env.TZ:''));
+ execFileSync(process.execPath,[...flags,path.join(repo,script),...args],{cwd:repo,stdio:'inherit',env:{...process.env,...env}});
+};
+run('security/check-line-endings.mjs',[html,sw,path.join(root,'finance-core.mjs')]);
+run('security/check-supply-chain.mjs',[html]);
+run('ci/check-app.mjs',[root]);
+run('ci/check-module-graph.mjs',[root,...(mode==='staging'?['--exact']:[])],['--experimental-vm-modules']);
+for(const name of ['finance','asset-analysis','backup-integrity','personal-recurring','local-cache','cloud-read','cloud-save','month-cas','source-layout','ai-integrity'])run('ci/check-'+name+'.mjs',[root]);
+for(const name of ['income','auth','rest-auth','auth-session','backup','source-boundaries'])run('ci/check-'+name+'.mjs',[html]);
+run('ci/check-sw.mjs',[sw]);
+for(const TZ of ['Asia/Tokyo','UTC'])run('ci/check-export-calendar.mjs',[root],[],{TZ});
+console.log('PASS: complete reviewed '+mode+' release regression suite');
