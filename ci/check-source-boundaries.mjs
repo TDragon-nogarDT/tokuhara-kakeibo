@@ -13,10 +13,13 @@ function extract(a,b){
  assert(start>=0&&end>start&&html.indexOf(a,start+1)===-1,'Review source boundary: '+a);
  return html.slice(start,end);
 }
+const {recurringForMonth,mergeRecurring}=await import(pathToFileURL(path.resolve(path.dirname(file),'personal-recurring.mjs')).href);
 const recurring=extract('__tkRecurringForMonth=',',HO={');
+assert.equal(recurring,'__tkRecurringForMonth=(t,e,n,r)=>recurringForMonth(t,e,n,r,eN())');
+assert.equal(html.split('import { recurringForMonth, mergeRecurring as __tkMergeRecurring } from "./personal-recurring.mjs";').length,2);
 const csv=extract('function ode(t){','function Dl(t,e,forceLive)');
 assert.equal(csv,'function ode(t){return buildExpenseCsv(t,xu)}');
-const ctx=vm.createContext({buildExpenseCsv,eN:()=> '2026-12',xu:id=>id==='food'?'食費':'その他'});
+const ctx=vm.createContext({buildExpenseCsv,recurringForMonth,__tkMergeRecurring:mergeRecurring,eN:()=> '2026-12',xu:id=>id==='food'?'食費':'その他'});
 vm.runInContext('const '+recurring+';\n'+csv,ctx,{timeout:1000});
 const run=expr=>JSON.parse(JSON.stringify(vm.runInContext(expr,ctx,{timeout:1000})));
 const master={personalRecurring:{tocchan:[{id:'always',total:100},{id:'start',total:200},{id:'end',total:300},{id:'future',total:400}],sae:[{id:'other',total:500}]},_personalRecurringStartMonths:{tocchan:{start:'2026-12',future:'2027-01'}},_personalRecurringEndMonths:{tocchan:{end:'2026-12'}}};
