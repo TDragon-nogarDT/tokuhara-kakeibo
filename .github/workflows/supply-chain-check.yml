@@ -24,10 +24,6 @@ jobs:
       - name: Run reviewed source regression suite
         run: node ci/check-release-suite.mjs source .
 
-      - name: Reproduce known realtime synchronization defects (diagnostic only)
-        if: github.event_name == 'pull_request' && github.head_ref == 'audit/realtime-sync-20261215'
-        run: node ci/audit-realtime-sync.mjs .
-
       - name: Test staging release safeguards without network
         run: node ci/check-staging-release.mjs
 
