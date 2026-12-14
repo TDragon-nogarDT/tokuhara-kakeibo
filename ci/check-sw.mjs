@@ -14,7 +14,7 @@ const resolve=p=>new URL(p,scope).href;
 const keys=[current,old,other,'another-app','tokuhara-kakeibo-unrelated'];
 const setup=({offline=false,failInstall=false,empty=false,httpStatus=200}={})=>{
  const handlers={},trace=[],entries=new Map(),requests=[];
- const cache={async addAll(list){trace.push('addAll');if(failInstall)throw Error('install failed');for(const r of list){assert.equal(r.cache,'reload');entries.set(r.url,new Response('cached:'+r.url));}},async match(url){trace.push('match:'+url);return empty?undefined:entries.get(url);}};
+ const cache={async addAll(list){trace.push('addAll');if(failInstall)throw Error('install failed');for(const r of list){assert.equal(r.cache,'reload');entries.set(r.url,new Response('cached:'+r.url));}},async match(url){trace.push('match:'+url);return empty?undefined:entries.get(url)?.clone();}};
  const ctx=vm.createContext({URL,Request,Response,Set,Promise,
   self:{registration:{scope},addEventListener(n,f){handlers[n]=f;},async skipWaiting(){trace.push('skip');},clients:{async claim(){trace.push('claim');}}},
   caches:{async open(name){assert.equal(name,current);return cache;},async keys(){return keys;},async delete(key){trace.push('delete:'+key);}},
@@ -33,18 +33,10 @@ for(const url of shellPaths){
 for(const [url,init] of [['https://external.invalid/index.html',{}],['../other.html',{}],['index.html?token=synthetic',{}],['unknown.json',{}],['index.html',{method:'POST',body:'synthetic'}],['index.html',{headers:{Authorization:'Bearer synthetic'}}],['finance-core.mjs',{headers:{Range:'bytes=0-1'}}]]){
  assert.equal(normal.fetchEvent(url,init),undefined,'Unrelated request must bypass worker');
 }
-const off=setup({offline:true});await off.run('install');assert.equal(await (await off.fetchEvent('./')).text(),'cached:'+resolve('index.html'));assert.equal(await (await off.fetchEvent('finance-core.mjs')).text(),'cached:'+resolve('finance-core.mjs'));
-
-
-
-
-
-
-
-
-
-
+const off=setup({offline:true});await off.run('install');assert.equal(await (await off.fetchEvent('./')).text(),'cached:'+resolve('index.html'));
 for(const name of publicModules)assert.equal(await (await off.fetchEvent(name)).text(),'cached:'+resolve(name));
+// Cache.match returns a fresh Response for each lookup, including repeated offline reads.
+assert.equal(await (await off.fetchEvent('finance-core.mjs')).text(),'cached:'+resolve('finance-core.mjs'));
 const empty=setup({offline:true,empty:true});await assert.rejects(()=>empty.fetchEvent('index.html'),/offline/);
 const failed=setup({failInstall:true});await assert.rejects(()=>failed.run('install'),/install failed/);assert(!failed.trace.includes('skip'));
 const http=setup({httpStatus:503});await http.run('install');assert.equal((await http.fetchEvent('index.html')).status,503);assert(!http.trace.some(t=>t.startsWith('match:')));
