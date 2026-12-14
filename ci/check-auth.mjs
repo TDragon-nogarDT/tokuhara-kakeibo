@@ -6,6 +6,8 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 const file=process.argv[2]||'index.html';
 const html=fs.readFileSync(file,'utf8');
+const {createAuthSession}=await import(pathToFileURL(path.resolve(path.dirname(file),'auth-session.mjs')).href);
+assert.equal(html.split('import { createAuthSession } from "./auth-session.mjs";').length,2);
 assert.equal(html.split('import { tkValidateAiFile, tkAiCategoryMap } from "./ai-integrity.mjs";').length,2);
 assert(!html.includes('function tkValidateAiFile(')&&!html.includes('function tkAiCategoryMap('));
 const {tkValidateAiFile,tkAiCategoryMap}=await import(pathToFileURL(path.resolve(path.dirname(file),'ai-integrity.mjs')).href);
@@ -53,7 +55,7 @@ function aiSetup({enabled=true,switchAt=null,reply=validReply,status=200,missing
  let active={uid:'A',getIdToken:async()=>{if(switchAt==='id')active={uid:'B'};return 'synthetic-id';}};
  let on=enabled;const requests=[];
  const ctx=vm.createContext({
-   ac:()=>({auth:{currentUser:active}}),tkCloudBaselines:new Map(),clearSensitiveLocalCache(){},
+   createAuthSession,ac:()=>({auth:{currentUser:active}}),tkCloudBaselines:new Map(),clearSensitiveLocalCache(){},
    window:{__tokuharaAppCheckInternal:{getToken:async()=>{if(switchAt==='app')active={uid:'B'};if(switchAt==='off')on=false;return missingApp?{}:{token:'synthetic-appcheck'};}}},
    tkValidateAiFile,tkAiCategoryMap,
    Ka:()=>on,AI_PROXY_URL:'https://synthetic.invalid',
