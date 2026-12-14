@@ -49,7 +49,7 @@ jobs:
           fi
 
       - name: Recover verified public staging client configuration (read-only)
-        if: github.event_name == 'pull_request' && github.head_ref == 'fix/staging-postverify-20261215'
+        if: github.event_name == 'pull_request' && (github.head_ref == 'fix/staging-postverify-20261215' || github.head_ref == 'test/staging-acceptance-20261215')
         run: |
           set -euo pipefail
           curl --fail --silent --show-error --max-time 30 --max-filesize 5000000 \
@@ -69,10 +69,27 @@ jobs:
           print('PASS: public client configuration matches previously verified staging recovery kit')
           PY
       - name: Verify already published staging release without redeployment
-        if: github.event_name == 'pull_request' && github.head_ref == 'fix/staging-postverify-20261215'
+        if: github.event_name == 'pull_request' && (github.head_ref == 'fix/staging-postverify-20261215' || github.head_ref == 'test/staging-acceptance-20261215')
         run: |
           set -euo pipefail
           STAGING_CLIENT_CONFIG="$(cat "$RUNNER_TEMP/staging-client.json")" node ci/build-staging.mjs . "$RUNNER_TEMP/staging-readonly-build"
           node ci/check-release-suite.mjs staging "$RUNNER_TEMP/staging-readonly-build/public"
           node ci/staging-release-cli.mjs manifest "$RUNNER_TEMP/staging-readonly-build" "$RUNNER_TEMP/staging-readonly-manifest.json" f7db7b70a623a6ebc55f9eb9b8bf6ab2be45f761
           node ci/staging-release-cli.mjs verify "$RUNNER_TEMP/staging-readonly-build" "$RUNNER_TEMP/staging-readonly-manifest.json" f7db7b70a623a6ebc55f9eb9b8bf6ab2be45f761
+
+      - name: Measure public staging HTTP headers and exact bytes
+        if: github.event_name == 'pull_request' && github.head_ref == 'test/staging-acceptance-20261215'
+        run: node ci/check-staging-http.mjs "$RUNNER_TEMP/staging-readonly-manifest.json" "$RUNNER_TEMP/staging-verified-public"
+
+      - name: Install pinned browser test driver (no credentials)
+        if: github.event_name == 'pull_request' && github.head_ref == 'test/staging-acceptance-20261215'
+        run: npm install --prefix "$RUNNER_TEMP/browser-test" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
+
+      - name: Test verified public bytes in isolated headless Chromium
+        if: github.event_name == 'pull_request' && github.head_ref == 'test/staging-acceptance-20261215'
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          CHROME="$(command -v google-chrome || command -v chromium)"
+          "$CHROME" --version
+          node ci/check-staging-browser.mjs "$RUNNER_TEMP/staging-verified-public" "$RUNNER_TEMP/browser-test/node_modules/playwright-core/index.mjs" "$CHROME"
