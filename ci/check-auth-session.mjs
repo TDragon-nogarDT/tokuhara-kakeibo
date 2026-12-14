@@ -6,6 +6,7 @@ import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const file=process.argv[2]||'index.html';
 const html=fs.readFileSync(file,'utf8');
+const {writeVerifiedCache,readCachedValue}=await import(pathToFileURL(path.resolve(path.dirname(file),'local-cache.mjs')).href);
 const {createAuthSession}=await import(pathToFileURL(path.resolve(path.dirname(file),'auth-session.mjs')).href);
 assert.equal(html.split('import { createAuthSession } from "./auth-session.mjs";').length,2);
 function extract(a,b){
@@ -19,7 +20,7 @@ function setup({offline=false,readFailure=false,defer=false}={}){
  let active={uid:'A'},resolve,cleared=0,reads=0;
  const storage=new Map([['fb2_A_key','cached-A'],['fb2_B_key','cached-B']]);
  const ctx=vm.createContext({
-  createAuthSession,
+  createAuthSession,writeVerifiedCache,readCachedValue,
   ac:()=>({auth:{currentUser:active}}),Y$:()=>({}),S0:k=>k,ic:(_db,k)=>k,
   _O:async()=>{reads++;if(readFailure)throw Error('network');if(defer)await new Promise(r=>{resolve=r;});return {exists:()=>true,val:()=>'synthetic-A'};},
   navigator:{onLine:!offline},tokLocalCacheKey:k=>active?'fb2_'+active.uid+'_'+k:null,
