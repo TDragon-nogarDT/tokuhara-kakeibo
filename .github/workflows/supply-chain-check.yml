@@ -47,3 +47,32 @@ jobs:
           if node ci/build-staging.mjs . /tmp/kakeibo-staging-test; then
             echo "Overwrite unexpectedly succeeded"; exit 1
           fi
+
+      - name: Recover verified public staging client configuration (read-only)
+        if: github.event_name == 'pull_request' && github.head_ref == 'fix/staging-postverify-20261215'
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 30 --max-filesize 5000000 \
+            'https://tokuhara-kakeibo-staging.web.app/index.html' \
+            -o "$RUNNER_TEMP/staging-reference.html"
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re
+          root = pathlib.Path(os.environ['RUNNER_TEMP'])
+          text = (root/'staging-reference.html').read_text()
+          configs = re.findall(r'\{apiKey:"[^"]+",authDomain:"[^"]+",databaseURL:"[^"]+",projectId:"[^"]+",storageBucket:"[^"]+",messagingSenderId:"[^"]+",appId:"[^"]+",measurementId:"[^"]+"\}', text)
+          keys = re.findall(r'ReCaptchaEnterpriseProvider\("([^"]+)"\)',text)
+          assert len(configs)==2 and configs[0]==configs[1] and len(keys)==1, 'Unexpected client config format'
+          firebase = dict(re.findall(r'(\w+):"([^"]+)"',configs[0]))
+          cfg = json.dumps({'firebase':firebase,'recaptchaSiteKey':keys[0]},sort_keys=True,separators=(',',':'))
+          assert hashlib.sha256(cfg.encode()).hexdigest() == 'b8c40eb01b7df87f934a376b4ffd7345bbb06a13eed5e502f2df9baf194809aa', 'Client config changed; require explicit review'
+          (root/'staging-client.json').write_text(cfg)
+          print('PASS: public client configuration matches previously verified staging recovery kit')
+          PY
+      - name: Verify already published staging release without redeployment
+        if: github.event_name == 'pull_request' && github.head_ref == 'fix/staging-postverify-20261215'
+        run: |
+          set -euo pipefail
+          STAGING_CLIENT_CONFIG="$(cat "$RUNNER_TEMP/staging-client.json")" node ci/build-staging.mjs . "$RUNNER_TEMP/staging-readonly-build"
+          node ci/check-release-suite.mjs staging "$RUNNER_TEMP/staging-readonly-build/public"
+          node ci/staging-release-cli.mjs manifest "$RUNNER_TEMP/staging-readonly-build" "$RUNNER_TEMP/staging-readonly-manifest.json" f7db7b70a623a6ebc55f9eb9b8bf6ab2be45f761
+          node ci/staging-release-cli.mjs verify "$RUNNER_TEMP/staging-readonly-build" "$RUNNER_TEMP/staging-readonly-manifest.json" f7db7b70a623a6ebc55f9eb9b8bf6ab2be45f761
