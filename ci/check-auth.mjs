@@ -6,6 +6,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 const file=process.argv[2]||'index.html';
 const html=fs.readFileSync(file,'utf8');
+const {cacheKeyForAuth,clearSensitiveCache}=await import(pathToFileURL(path.resolve(path.dirname(file),'local-cache.mjs')).href);
 const {createAuthSession}=await import(pathToFileURL(path.resolve(path.dirname(file),'auth-session.mjs')).href);
 assert.equal(html.split('import { createAuthSession } from "./auth-session.mjs";').length,2);
 assert.equal(html.split('import { tkValidateAiFile, tkAiCategoryMap } from "./ai-integrity.mjs";').length,2);
@@ -102,7 +103,7 @@ function storage(entries){
 let active={uid:'user-A'};
 const localStorage=storage({fb_old:'synthetic',fb2_userA_key:'synthetic',fb2_userB_key:'synthetic',tokuhara_pre_restore_backup:'synthetic',theme:'dark'});
 const sessionStorage=storage({tokuhara_pre_restore_backup:'synthetic',unrelated:'keep'});
-const ctx=vm.createContext({ac:()=>({auth:{currentUser:active}}),localStorage,sessionStorage});
+const ctx=vm.createContext({cacheKeyForAuth,clearSensitiveCache,ac:()=>({auth:{currentUser:active}}),localStorage,sessionStorage});
 vm.runInContext(cache,ctx,{timeout:1000});
 assert.equal(vm.runInContext('tokLocalCacheKey("key")',ctx),'fb2_user-A_key');
 active={uid:'user-B'};
