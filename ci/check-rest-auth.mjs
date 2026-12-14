@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 const file=process.argv[2]||'index.html';
 const html=fs.readFileSync(file,'utf8');
 const {writeVerifiedCache,clearRestoredCache}=await import(pathToFileURL(path.resolve(path.dirname(file),'local-cache.mjs')).href);
+const {readMonthCasState,putMonthCasState}=await import(pathToFileURL(path.resolve(path.dirname(file),'month-cas.mjs')).href);
 const {saveCloudRecord}=await import(pathToFileURL(path.resolve(path.dirname(file),'cloud-save.mjs')).href);
 const {readCloudState}=await import(pathToFileURL(path.resolve(path.dirname(file),'cloud-read.mjs')).href);
 const {createAuthSession}=await import(pathToFileURL(path.resolve(path.dirname(file),'auth-session.mjs')).href);
@@ -19,7 +20,7 @@ function extract(a,b){
 }
 const session=extract('// Authentication boundary:','function tkWriteBaselineKey(key)');
 const cloud=extract('function tkCloudGetState(key){','function Dt(key){');
-const month=extract('async function tkGetMonthCasState(month){','// Full restoration must be atomic');
+const month=extract('function tkGetMonthCasState(month){','// Full restoration must be atomic');
 const restore=extract('async function tkExportBackupSnapshot(meta={}){','function xde(){');
 const validBackup={schemaVersion:1,'tokuhara-master-v2':JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}), 'tokuhara-month-2026-01-v2':JSON.stringify({variableExpenses:[]})};
 const existing={'tokuhara-master-v2':JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}), 'tokuhara-month-2026-01-v2':JSON.stringify({variableExpenses:[{id:'synthetic'}]})};
@@ -27,7 +28,7 @@ function context({appCheck=null,idToken='synthetic-id',kind='cloud',overridePrep
  const requests=[];let saved='old',root=existing,active={uid:'A'},cacheWrites=0,backups=[];
  const switchUser=()=>{active={uid:'B'};};
  const ctx=vm.createContext({
-  createAuthSession,writeVerifiedCache,clearRestoredCache,readCloudState,saveCloudRecord,
+  createAuthSession,writeVerifiedCache,clearRestoredCache,readCloudState,saveCloudRecord,readMonthCasState,putMonthCasState,
   tkRestoreDeepEqual,tkValidateBackupData,
   navigator:{onLine:true},ac:()=>({auth:{currentUser:active}}),clearSensitiveLocalCache:()=>{},
   getAuthTok:async()=>{if(switchAt==='id')switchUser();return idToken;},getAppCheckTok:async()=>{if(switchAt==='app')switchUser();return appCheck;},
