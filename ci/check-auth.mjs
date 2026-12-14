@@ -2,7 +2,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-const html=fs.readFileSync(process.argv[2]||'index.html','utf8');
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+const file=process.argv[2]||'index.html';
+const html=fs.readFileSync(file,'utf8');
+assert.equal(html.split('import { tkValidateAiFile, tkAiCategoryMap } from "./ai-integrity.mjs";').length,2);
+assert(!html.includes('function tkValidateAiFile(')&&!html.includes('function tkAiCategoryMap('));
+const {tkValidateAiFile,tkAiCategoryMap}=await import(pathToFileURL(path.resolve(path.dirname(file),'ai-integrity.mjs')).href);
 const staging=/window\.APP_VERSION="[^"]+-STAGING"/.test(html);
 function extract(start,end){
   const a=html.indexOf(start),b=html.indexOf(end,a+start.length);
@@ -49,6 +55,7 @@ function aiSetup({enabled=true,switchAt=null,reply=validReply,status=200,missing
  const ctx=vm.createContext({
    ac:()=>({auth:{currentUser:active}}),tkCloudBaselines:new Map(),clearSensitiveLocalCache(){},
    window:{__tokuharaAppCheckInternal:{getToken:async()=>{if(switchAt==='app')active={uid:'B'};if(switchAt==='off')on=false;return missingApp?{}:{token:'synthetic-appcheck'};}}},
+   tkValidateAiFile,tkAiCategoryMap,
    Ka:()=>on,AI_PROXY_URL:'https://synthetic.invalid',
    fetch:async(url,options)=>{requests.push({url,options});if(switchAt==='fetch')active={uid:'B'};
       return {ok:status===200,status,json:async()=>{if(switchAt==='body')active={uid:'B'};if(switchAt==='off-body')on=false;return reply;}};}
