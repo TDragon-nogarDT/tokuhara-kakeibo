@@ -1,0 +1,37 @@
+# 現行HTMLの機能境界と分離順序（2026-12-14）
+
+基準: PR #19 HEAD 080085e68517105d934fe1a9baaf17c8b1bc5c29（CI合格）、index.html blob ae1a68c96c57127f6bb777ab45a2af48827d05e1。旧JSXではなく当該HTMLを仕様確認の起点にする。今回の調査は主要境界の静的棚卸しであり、完全な呼出グラフ・実機確認ではない。
+
+| 境界 | 現行の主要シンボル | 依存・副作用 | 現行の検証 |
+|---|---|---|---|
+| AI入力検証 | tkValidateAiFile, tkAiCategoryMap | 引数と標準JSのみ。画像/PDFの種類、14 MiB、品目番号・重複・カテゴリID | check-auth.mjs |
+| AI通信 | getAuthTok, getAppCheckTok, getAiHeaders, tkAiRequest, Ka | Firebase Auth/App Check、設定、セッション境界、fetch。5箇所のAI機能から一元入口へ | check-auth.mjs |
+| CSV | ode, xu | カテゴリ名変換。CSV式注入対策、引用符と改行、負数 | check-source-boundaries.mjs |
+| 旧形式互換 | Rm, v1, S0 | 支払方法文字列・DBパス。データ互換性に注意 | 個別テスト追加候補 |
+| 毎月の個人費 | __tkRecurringForMonth, __tkMergeRecurring | eN()、月別snapshot、開始月/終了月、非表示項目保護。Mde・保存処理が利用 | check-source-boundaries.mjs |
+| 共同費集計 | Dl → calculateHouseholdTotals | finance-core.mjs、マスターと月次データ | check-finance.mjs |
+| レシート・分担・月次履歴 | tkReconcileReceiptRows, tkComputeShares, tkCreateVersionedMonth | receipt-integrity / split-integrity / month-integrity | check-finance.mjs |
+| 認証セッション・キャッシュ | tkObserveAuthSession, tkRequireReadSession, tokLocalCacheKey, clearSensitiveLocalCache | UID、ローカルキャッシュ、基準値、画面再読込 | check-auth.mjs / check-auth-session.mjs |
+| 読み書き | Dt, fr, tkCloudGetState, tkCloudCasSave, tkGetMonthCasState, tkPutMonthCasState | 認証、App Check、ETagによる競合防止、保存後再読込 | check-rest-auth.mjs |
+| バックアップ | tkRestoreDeepEqual, tkValidateBackupData, tkExportBackupSnapshot, tkPrepareRestoreBackup, tkRestoreBackupAtomically | 先頭2関数は純粋。後続は認証、ルート読取、ETag、退避、復元確認 | check-backup.mjs / check-rest-auth.mjs |
+| 資産 | analyzeAssetChanges, analyzeLinkedSavingsGoals, tkAssetLoad, tkAssetSave | asset-phase2b.mjs と Dt/fr、画面状態 | 既存テスト・実機確認 |
+| 追加台帳 | tkRC3RollupAddon, tkRC3AdjustedFamily, TkAddonPanel | 台帳の集計と画面、nextphase.htmlとの連携 | 分離前に対応する台帳仕様と回帰テストを確認 |
+| UI | xde, bde, Ede, cN, Mde, Dde, Ode, kde | React、画面状態、保存・同期、設定、各処理 | 実機での比較が必要 |
+
+## 個人費の実装差
+
+finance-core.mjs の selectPersonalRecurring は当月のみライブデータを選び、開始・終了月を扱わない。現行HTMLの __tkRecurringForMonth は当月以降をライブとし、過去月はsnapshot（空配列を含む）を優先して、全対象月に開始月（含む）・終了月（含まない）のフィルタをかける。__tkMergeRecurring は表示されていない項目をマスターに残す。既存モジュールを無条件に置換・流用しない。過去月の完全不変性は別途検証する（現在の開始・終了月マップが過去snapshotにも適用されるため）。
+
+## 次の分離順序
+
+1. AI入力検証の2関数（通信・認証・UIは据え置き）。既存の正常・異常系を維持。
+2. CSV出力と日付処理。カテゴリ変換・タイムゾーン・文字列と数値の差を維持。
+3. バックアップの純粋な形式検証・比較。復元通信の分離は後回し。
+4. 毎月の個人費・台帳集計。現行の振る舞いと既存財務モジュールの差分を先に整理。
+5. 認証・保存・同期・画面。複数機能に波及するため独立した実機検証計画が必要。
+
+公開用モジュールを追加する場合は import、CSPハッシュ、sw.js、配布8ファイルの一覧、隔離ビルドと検証公開手順を同時に更新・検証する。今回の変更は開発資料・テスト・CIに限定し、アプリとデータは変更しない。
+
+## 追加した回帰テスト
+
+node ci/check-source-boundaries.mjs [index.html] は既存HTMLから2つの機能境界を抽出し、合成データのみで実行する。固定した現在月を用い、開始/終了月、年跨ぎ、過去snapshot、空配列、別人、非表示項目を残すマージ、CSV式注入対策、引用符・改行・負数の出力を確認する。CIでは通常版と隔離ビルド双方に適用する。ソース境界の変更時はテストもレビューする。このテストは画面や実際のFirebase同期の検証を代替しない。
