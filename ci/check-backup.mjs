@@ -6,6 +6,8 @@ import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const file=process.argv[2]||'index.html';
 const html=fs.readFileSync(file,'utf8');
+const {createAuthSession}=await import(pathToFileURL(path.resolve(path.dirname(file),'auth-session.mjs')).href);
+assert.equal(html.split('import { createAuthSession } from "./auth-session.mjs";').length,2);
 assert.equal(html.split('import { tkRestoreDeepEqual, tkValidateBackupData } from "./backup-integrity.mjs";').length,2);
 const {tkRestoreDeepEqual,tkValidateBackupData}=await import(pathToFileURL(path.resolve(path.dirname(file),'backup-integrity.mjs')).href);
 function extract(a,b){
@@ -30,6 +32,7 @@ function setup({data=root,online=true,id='synthetic-id',app='synthetic-app',etag
  let active={uid:'A'};const requests=[];
  const switchUser=()=>{active={uid:'B'};};
  const ctx=vm.createContext({
+  createAuthSession,
   tkRestoreDeepEqual,tkValidateBackupData,
   ac:()=>({auth:{currentUser:active}}),clearSensitiveLocalCache(){},tkCloudBaselines:new Map(),
   navigator:{onLine:online},Xue:'households/synthetic/data',Yue:{databaseURL:'https://synthetic.invalid'},
