@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 
 const stage='tokuhara-kakeibo-staging';
 const db='https://tokuhara-kakeibo-staging-default-rtdb.asia-southeast1.firebasedatabase.app';
-const names=['index.html','sw.js','finance-core.mjs','asset-phase2b.mjs','month-integrity.mjs','receipt-integrity.mjs','split-integrity.mjs','ai-integrity.mjs','export-calendar.mjs','backup-integrity.mjs','personal-recurring.mjs','auth-session.mjs','local-cache.mjs','cloud-read.mjs','cloud-save.mjs','month-cas.mjs','backup-transport.mjs','nextphase.html'];
+import {publicFiles as names} from './public-files.mjs';
 const source=path.resolve(process.argv[2]||'.'),dest=path.resolve(process.argv[3]||'staging-build');
 assert(!fs.existsSync(dest),'Destination already exists; stop');
 assert(process.env.STAGING_CLIENT_CONFIG,'STAGING_CLIENT_CONFIG is required');
@@ -83,5 +83,5 @@ try{
  assert(!fs.existsSync(dest),'Destination appeared during build');
  fs.renameSync(temp,dest);
 }finally{if(fs.existsSync(temp))fs.rmSync(temp,{recursive:true,force:true});}
-console.log('PASS: staging-only build, 18 files, production identifiers removed, AI disabled, CSP refreshed, '+version);
+console.log('PASS: staging-only build, '+names.length+' files, production identifiers removed, AI disabled, CSP refreshed, '+version);
 console.log('NOT DEPLOYED');
