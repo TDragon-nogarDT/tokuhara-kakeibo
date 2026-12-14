@@ -3,7 +3,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-const html=fs.readFileSync(process.argv[2]||'index.html','utf8');
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+const file=process.argv[2]||'index.html';
+const html=fs.readFileSync(file,'utf8');
+const {buildExpenseCsv}=await import(pathToFileURL(path.resolve(path.dirname(file),'export-calendar.mjs')).href);
 function extract(a,b){
  const start=html.indexOf(a),end=html.indexOf(b,start+a.length);
  assert(start>=0&&end>start&&html.indexOf(a,start+1)===-1,'Review source boundary: '+a);
@@ -11,7 +15,8 @@ function extract(a,b){
 }
 const recurring=extract('__tkRecurringForMonth=',',HO={');
 const csv=extract('function ode(t){','function Dl(t,e,forceLive)');
-const ctx=vm.createContext({eN:()=> '2026-12',xu:id=>id==='food'?'食費':'その他'});
+assert.equal(csv,'function ode(t){return buildExpenseCsv(t,xu)}');
+const ctx=vm.createContext({buildExpenseCsv,eN:()=> '2026-12',xu:id=>id==='food'?'食費':'その他'});
 vm.runInContext('const '+recurring+';\n'+csv,ctx,{timeout:1000});
 const run=expr=>JSON.parse(JSON.stringify(vm.runInContext(expr,ctx,{timeout:1000})));
 const master={personalRecurring:{tocchan:[{id:'always',total:100},{id:'start',total:200},{id:'end',total:300},{id:'future',total:400}],sae:[{id:'other',total:500}]},_personalRecurringStartMonths:{tocchan:{start:'2026-12',future:'2027-01'}},_personalRecurringEndMonths:{tocchan:{end:'2026-12'}}};
