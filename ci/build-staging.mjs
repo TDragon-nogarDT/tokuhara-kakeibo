@@ -77,7 +77,7 @@ const temp=fs.mkdtempSync(path.join(path.dirname(dest),'.staging-build-'));
 try{
  fs.mkdirSync(path.join(temp,'public'));
  for(const [name,s] of Object.entries(files))fs.writeFileSync(path.join(temp,'public',name),s);
- const hosting={hosting:{site:stage,public:'public',ignore:['firebase.json','**/.*','**/node_modules/**'],headers:[{source:'**/*.html',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'/sw.js',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'**/*.mjs',headers:[{key:'Cache-Control',value:'no-store'}]}]}};
+ const hosting={hosting:{site:stage,public:'public',ignore:['firebase.json','**/.*','**/node_modules/**'],headers:[{source:'/',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'**/*.html',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'/sw.js',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'**/*.mjs',headers:[{key:'Cache-Control',value:'no-store'}]}]}};
  fs.writeFileSync(path.join(temp,'firebase.json'),JSON.stringify(hosting,null,2)+'\n');
  fs.writeFileSync(path.join(temp,'.firebaserc'),JSON.stringify({projects:{default:stage}},null,2)+'\n');
  assert(!fs.existsSync(dest),'Destination appeared during build');

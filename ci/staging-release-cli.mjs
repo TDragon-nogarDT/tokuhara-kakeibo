@@ -11,7 +11,7 @@ if(mode==='manifest'){
  console.log('PASS: '+Object.keys(manifest.files).length+' reviewed Hosting files, pinned SHA-256 manifest');
 }else{
  const manifest=JSON.parse(fs.readFileSync(file,'utf8'));
- verifyLocal(build,manifest,commit);
+ verifyLocal(build,manifest,commit,{postDeploy:mode==='verify'});
  if(mode==='verify'){
   await verifyPublished(build,manifest,commit,{
    download:url=>execFileSync('curl',['--fail','--silent','--show-error','--proto','=https','--max-time','20','--max-filesize','5000000',url],{maxBuffer:5000000,stdio:['ignore','pipe','pipe']}),

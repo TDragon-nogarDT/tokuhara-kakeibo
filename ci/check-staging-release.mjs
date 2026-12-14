@@ -11,9 +11,13 @@ const site='tokuhara-kakeibo-staging';
 try{
  fs.mkdirSync(path.join(dir,'public'));
  for(const name of publicFiles)fs.writeFileSync(file(name),'synthetic '+name);
- const config={hosting:{site,public:'public',ignore:['firebase.json','**/.*','**/node_modules/**'],headers:[{source:'**/*.html',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'/sw.js',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'**/*.mjs',headers:[{key:'Cache-Control',value:'no-store'}]}]}};
+ const config={hosting:{site,public:'public',ignore:['firebase.json','**/.*','**/node_modules/**'],headers:[{source:'/',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'**/*.html',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'/sw.js',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'**/*.mjs',headers:[{key:'Cache-Control',value:'no-store'}]}]}};
  const configFile=path.join(dir,'firebase.json'),rc=path.join(dir,'.firebaserc');
  fs.writeFileSync(configFile,JSON.stringify(config));fs.writeFileSync(rc,JSON.stringify({projects:{default:site}}));
+ // Root policy is required, not merely the explicit index.html policy.
+ const oldConfig=structuredClone(config);oldConfig.hosting.headers.shift();
+ fs.writeFileSync(configFile,JSON.stringify(oldConfig));assert.throws(()=>createManifest(dir,commit),/Unexpected Hosting configuration/);
+ fs.writeFileSync(configFile,JSON.stringify(config));
  const m=createManifest(dir,commit);assert.equal(Object.keys(m.files).length,publicFiles.length);
  verifyLocal(dir,m,commit);
  assert.throws(()=>verifyLocal(dir,m,'b'.repeat(40)));
@@ -27,6 +31,13 @@ try{
  fs.writeFileSync(file(name),'changed');assert.throws(()=>verifyLocal(dir,m,commit));fs.writeFileSync(file(name),original);
  fs.writeFileSync(configFile,JSON.stringify({...config,database:{rules:'bad'}}));assert.throws(()=>verifyLocal(dir,m,commit));fs.writeFileSync(configFile,JSON.stringify(config));
  fs.writeFileSync(rc,JSON.stringify({projects:{default:'tokuhara-kakeibo'}}));assert.throws(()=>verifyLocal(dir,m,commit));fs.writeFileSync(rc,JSON.stringify({projects:{default:site}}));
+ const cliCache=path.join(dir,'.firebase');
+ fs.mkdirSync(cliCache);fs.writeFileSync(path.join(cliCache,'hosting.cache'),'synthetic CLI state');
+ assert.throws(()=>verifyLocal(dir,m,commit));verifyLocal(dir,m,commit,{postDeploy:true});
+ fs.writeFileSync(file('extra.txt'),'x');assert.throws(()=>verifyLocal(dir,m,commit,{postDeploy:true}));fs.unlinkSync(file('extra.txt'));
+ fs.rmSync(cliCache,{recursive:true});fs.symlinkSync(path.join(dir,'public'),cliCache);assert.throws(()=>verifyLocal(dir,m,commit,{postDeploy:true}));fs.unlinkSync(cliCache);
+ fs.writeFileSync(cliCache,'bad');assert.throws(()=>verifyLocal(dir,m,commit,{postDeploy:true}));fs.unlinkSync(cliCache);
+ fs.mkdirSync(cliCache);
  let requests=[];
  const download=async url=>{
   const u=new URL(url);assert.equal(u.origin,stagingOrigin);assert.equal(u.searchParams.get('verify'),commit+'-1');
