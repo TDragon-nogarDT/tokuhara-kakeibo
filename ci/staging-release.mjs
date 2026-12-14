@@ -25,7 +25,7 @@ export function inventory(build,{postDeploy=false}={}){
  exact(build,names);
  exact(path.join(build,'public'),publicFiles);
  const hosting=JSON.parse(regular(path.join(build,'firebase.json')));
- assert.deepEqual(hosting,{hosting:{site,public:'public',ignore:['firebase.json','**/.*','**/node_modules/**'],headers:[{source:'**/*.html',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'/sw.js',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'**/*.mjs',headers:[{key:'Cache-Control',value:'no-store'}]}]}},'Unexpected Hosting configuration');
+ assert.deepEqual(hosting,{hosting:{site,public:'public',ignore:['firebase.json','**/.*','**/node_modules/**'],headers:[{source:'/',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'**/*.html',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'/sw.js',headers:[{key:'Cache-Control',value:'no-store'}]},{source:'**/*.mjs',headers:[{key:'Cache-Control',value:'no-store'}]}]}},'Unexpected Hosting configuration');
  assert.deepEqual(JSON.parse(regular(path.join(build,'.firebaserc'))),{projects:{default:site}},'Wrong Firebase project');
  return Object.fromEntries(publicFiles.map(name=>[name,digest(regular(path.join(build,'public',name)))]));
 }
