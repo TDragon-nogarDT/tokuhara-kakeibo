@@ -39,6 +39,7 @@ for(const expr of gets){
  const c=context();
  await assert.rejects(()=>c.run(expr),/App Check/);
  assert.equal(c.requests.length,0,'Missing App Check must stop before fetch');
+ const empty=context({appCheck:''});await assert.rejects(()=>empty.run(expr),/App Check/);assert.equal(empty.requests.length,0);
  const d=context({idToken:null,appCheck:'synthetic-appcheck'});
  await assert.rejects(()=>d.run(expr));assert.equal(d.requests.length,0);
 }
