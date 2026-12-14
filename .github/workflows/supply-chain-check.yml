@@ -77,6 +77,9 @@ jobs:
       - name: Check protected cloud read module
         run: node ci/check-cloud-read.mjs
 
+      - name: Check protected cloud save module
+        run: node ci/check-cloud-save.mjs
+
       - name: Test isolated staging build without credentials
         env:
           STAGING_CLIENT_CONFIG: '{"firebase":{"apiKey":"AIzaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","authDomain":"tokuhara-kakeibo-staging.firebaseapp.com","databaseURL":"https://tokuhara-kakeibo-staging-default-rtdb.asia-southeast1.firebasedatabase.app","projectId":"tokuhara-kakeibo-staging","storageBucket":"tokuhara-kakeibo-staging.firebasestorage.app","messagingSenderId":"930014725370","appId":"1:930014725370:web:aaaaaaaaaaaaaaaa","measurementId":"G-TEST1234"},"recaptchaSiteKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}'
@@ -101,6 +104,7 @@ jobs:
           node ci/check-personal-recurring.mjs /tmp/kakeibo-staging-test/public
           node ci/check-local-cache.mjs /tmp/kakeibo-staging-test/public
           node ci/check-cloud-read.mjs /tmp/kakeibo-staging-test/public
+          node ci/check-cloud-save.mjs /tmp/kakeibo-staging-test/public
           node ci/check-sw.mjs /tmp/kakeibo-staging-test/public/sw.js
           node ci/check-source-layout.mjs /tmp/kakeibo-staging-test/public
           node ci/check-source-boundaries.mjs /tmp/kakeibo-staging-test/public/index.html
