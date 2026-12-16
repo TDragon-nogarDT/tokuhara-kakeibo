@@ -88,3 +88,20 @@ const older=setup();const preserved=await older.run('tkPrepareRestoreBackup('+JS
 assert.equal(preserved.target['tokuhara-future-extension-v1'],root['tokuhara-future-extension-v1']);
 assert(html.includes('const k=async m=>tkExportBackupSnapshot(m),g=async()=>{'));
 console.log('PASS: one authenticated root read, all stored months/extensions retained, backup round trip, incomplete/malformed/auth-changing reads rejected');
+
+for(const probe of [true,123,"ping",{timestamp:1}]){
+ const past='personal_2025-10_tocchan';
+ const data={...root,[past]:JSON.stringify({expenses:[]}),_diagnostic_ping_v1:probe};
+ const sim=setup({data});
+ const file=await sim.run('tkExportBackupSnapshot()');
+ assert.equal(file[past],data[past]);
+ assert(!Object.hasOwn(file,'_diagnostic_ping_v1'));
+ const plan=await sim.run('tkPrepareRestoreBackup('+JSON.stringify({...file,_diagnostic_ping_v1:"tamper"})+')');
+ assert.deepEqual(plan.target,data);
+ delete file[past];
+ await assert.rejects(()=>sim.run('tkPrepareRestoreBackup('+JSON.stringify(file)+')'),/既存データのキー/);
+ for(const bad of [{_diagnostic_ping_v2:true},{[past]:'invalid'}]){
+  await assert.rejects(()=>setup({data:{...data,...bad}}).run('tkExportBackupSnapshot()'));
+ }
+}
+console.log('PASS: keep historical rows and live diagnostic state, reject missing or invalid data');
