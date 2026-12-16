@@ -14,27 +14,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '20'
+          node-version: '24'
 
-      - name: Check LF line endings
-        run: node security/check-line-endings.mjs index.html sw.js finance-core.mjs
+      - name: Run reviewed source regression suite
+        run: node ci/check-release-suite.mjs source .
 
-      - name: Check external script supply chain
-        run: node security/check-supply-chain.mjs index.html
-
-      - name: Check JavaScript syntax and application version
-        run: node ci/check-app.mjs
-
-      - name: Check finance regression smoke tests
-        run: node ci/check-finance.mjs
-
-      - name: Check annual income regression tests
-        run: node ci/check-income.mjs
+      - name: Test staging release safeguards without network
+        run: node ci/check-staging-release.mjs
 
       - name: Test isolated staging build without credentials
         env:
@@ -50,9 +41,66 @@ jobs:
           test ! -e /tmp/kakeibo-missing-config
           test ! -e /tmp/kakeibo-wrong-config
           node ci/build-staging.mjs . /tmp/kakeibo-staging-test
-          node ci/check-app.mjs /tmp/kakeibo-staging-test/public
-          node ci/check-income.mjs /tmp/kakeibo-staging-test/public/index.html
-          node security/check-supply-chain.mjs /tmp/kakeibo-staging-test/public/index.html
+          node ci/check-release-suite.mjs staging /tmp/kakeibo-staging-test/public
+          node ci/staging-release-cli.mjs manifest /tmp/kakeibo-staging-test /tmp/kakeibo-staging-manifest.json "$(git rev-parse HEAD)"
+          node ci/staging-release-cli.mjs check /tmp/kakeibo-staging-test /tmp/kakeibo-staging-manifest.json "$(git rev-parse HEAD)"
           if node ci/build-staging.mjs . /tmp/kakeibo-staging-test; then
             echo "Overwrite unexpectedly succeeded"; exit 1
           fi
+
+      - name: Recover verified public staging client configuration (read-only)
+        if: github.event_name == 'pull_request' && (github.head_ref == 'fix/staging-postverify-20261215' || (github.head_ref == 'test/staging-acceptance-20261215' || github.head_ref == 'fix/staging-root-cache-20261215'))
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 30 --max-filesize 5000000 \
+            'https://tokuhara-kakeibo-staging.web.app/index.html' \
+            -o "$RUNNER_TEMP/staging-reference.html"
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re
+          root = pathlib.Path(os.environ['RUNNER_TEMP'])
+          text = (root/'staging-reference.html').read_text()
+          configs = re.findall(r'\{apiKey:"[^"]+",authDomain:"[^"]+",databaseURL:"[^"]+",projectId:"[^"]+",storageBucket:"[^"]+",messagingSenderId:"[^"]+",appId:"[^"]+",measurementId:"[^"]+"\}', text)
+          keys = re.findall(r'ReCaptchaEnterpriseProvider\("([^"]+)"\)',text)
+          assert len(configs)==2 and configs[0]==configs[1] and len(keys)==1, 'Unexpected client config format'
+          firebase = dict(re.findall(r'(\w+):"([^"]+)"',configs[0]))
+          cfg = json.dumps({'firebase':firebase,'recaptchaSiteKey':keys[0]},sort_keys=True,separators=(',',':'))
+          assert hashlib.sha256(cfg.encode()).hexdigest() == 'b8c40eb01b7df87f934a376b4ffd7345bbb06a13eed5e502f2df9baf194809aa', 'Client config changed; require explicit review'
+          (root/'staging-client.json').write_text(cfg)
+          print('PASS: public client configuration matches previously verified staging recovery kit')
+          PY
+      - name: Verify already published staging release without redeployment
+        if: github.event_name == 'pull_request' && (github.head_ref == 'fix/staging-postverify-20261215' || (github.head_ref == 'test/staging-acceptance-20261215' || github.head_ref == 'fix/staging-root-cache-20261215'))
+        run: |
+          set -euo pipefail
+          STAGING_CLIENT_CONFIG="$(cat "$RUNNER_TEMP/staging-client.json")" node ci/build-staging.mjs . "$RUNNER_TEMP/staging-readonly-build"
+          node ci/check-release-suite.mjs staging "$RUNNER_TEMP/staging-readonly-build/public"
+          node ci/staging-release-cli.mjs manifest "$RUNNER_TEMP/staging-readonly-build" "$RUNNER_TEMP/staging-readonly-manifest.json" f7db7b70a623a6ebc55f9eb9b8bf6ab2be45f761
+          node ci/staging-release-cli.mjs verify "$RUNNER_TEMP/staging-readonly-build" "$RUNNER_TEMP/staging-readonly-manifest.json" f7db7b70a623a6ebc55f9eb9b8bf6ab2be45f761
+
+      - name: Measure public staging HTTP headers and exact bytes
+        if: github.event_name == 'pull_request' && (github.head_ref == 'test/staging-acceptance-20261215' || github.head_ref == 'fix/staging-root-cache-20261215')
+        run: node ci/check-staging-http.mjs "$RUNNER_TEMP/staging-readonly-manifest.json" "$RUNNER_TEMP/staging-verified-public" f7db7b70a623a6ebc55f9eb9b8bf6ab2be45f761 --inspect-legacy-root
+
+      - name: Install pinned browser test driver (no credentials)
+        if: github.event_name == 'pull_request' && (github.head_ref == 'test/staging-acceptance-20261215' || github.head_ref == 'fix/staging-root-cache-20261215')
+        run: npm install --prefix "$RUNNER_TEMP/browser-test" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
+
+      - name: Test verified public bytes in isolated headless Chromium
+        if: github.event_name == 'pull_request' && (github.head_ref == 'test/staging-acceptance-20261215' || github.head_ref == 'fix/staging-root-cache-20261215')
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          CHROME="$(command -v google-chrome || command -v chromium)"
+          "$CHROME" --version
+          node ci/check-staging-browser.mjs "$RUNNER_TEMP/staging-verified-public" "$RUNNER_TEMP/browser-test/node_modules/playwright-core/index.mjs" "$CHROME"
+
+      - name: Install isolated RC2 browser driver
+        if: github.event_name == 'pull_request' && github.head_ref == 'fix/month-save-lock-20261216'
+        run: npm install --prefix "$RUNNER_TEMP/rc2-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
+      - name: Test native Web Locks with synthetic REST in Chromium
+        if: github.event_name == 'pull_request' && github.head_ref == 'fix/month-save-lock-20261216'
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          CHROME="$(command -v google-chrome || command -v chromium)"
+          node ci/check-month-save-browser.mjs /tmp/kakeibo-staging-test/public "$RUNNER_TEMP/rc2-browser/node_modules/playwright-core/index.mjs" "$CHROME"

@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
-import {getActualAmount,calculateHouseholdTotals,selectPersonalRecurring} from '../finance-core.mjs';
-import {reconcileReceiptRows,receiptRowsSum,dateMatchesMonth} from '../receipt-integrity.mjs';
-import {computeShares} from '../split-integrity.mjs';
-import {validateJointMonthChange} from '../month-integrity.mjs';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+const root=process.argv[2]||'.';
+const load=n=>import(pathToFileURL(path.resolve(root,n)).href);
+const {getActualAmount,calculateHouseholdTotals,selectPersonalRecurring}=await load('finance-core.mjs');
+const {reconcileReceiptRows,receiptRowsSum,dateMatchesMonth}=await load('receipt-integrity.mjs');
+const {computeShares}=await load('split-integrity.mjs');
+const {validateJointMonthChange}=await load('month-integrity.mjs');
 assert.equal(getActualAmount({amt:198,tax:'8'}),214);
 assert.equal(getActualAmount({amt:105,tax:'10'}),116);
 assert.equal(getActualAmount({amt:-50,tax:'inc'}),-50);
@@ -28,3 +34,20 @@ assert.equal(selectPersonalRecurring({month:'2026-11',currentMonth:'2026-12',per
 assert.throws(()=>validateJointMonthChange('2026-12',JSON.stringify({variableExpenses:[{id:'1'},{id:'2'}]}),{variableExpenses:[]}));
 assert.throws(()=>validateJointMonthChange('2026-12',null,{variableExpenses:[{id:'1',date:'2027-01-01'}]}));
 console.log('PASS: finance, receipt, split, month protection smoke tests');
+
+ // Verify all six UI paths directly in the actual bundle, including 0 and missing values.
+const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+const zeroPaths=[
+ ['((n==null?void 0:n.advanceTransfer)??23e4)',1,{n:{advanceTransfer:0}},{n:null},{n:{advanceTransfer:12345}}],
+ ['(R==null?void 0:R.advanceTransfer)??23e4',2,{R:{advanceTransfer:0}},{R:null},{R:{advanceTransfer:12345}}],
+ ['(l==null?void 0:l.advance)??(propMaster==null?void 0:propMaster.advanceTransfer)??23e4',1,{l:{advance:0},propMaster:{advanceTransfer:230000}},{l:null,propMaster:null},{l:null,propMaster:{advanceTransfer:12345}}],
+ ['propMaster.advanceTransfer??23e4',1,{propMaster:{advanceTransfer:0}},{propMaster:{}},{propMaster:{advanceTransfer:12345}}],
+ ['(propSharedAmount===0||propSharedAmount==="0"?0:Number(propSharedAmount)||23e4)',1,{propSharedAmount:0},{propSharedAmount:undefined},{propSharedAmount:12345}]
+];
+for(const [expr,count,zero,missing,normal] of zeroPaths){
+ assert.equal(html.split(expr).length-1,count,'Expected advance transfer path changed; review test');
+ for(const [scope,want] of [[zero,0],[missing,230000],[normal,12345]])assert.equal(vm.runInNewContext('('+expr+')',scope),want);
+}
+assert(!/(?:advanceTransfer\s*\|\|\s*23e4|\)\s*\|\|\s*23e4)/.test(html.replace('Number(propSharedAmount)||23e4','Number(propSharedAmount) /* fallback checked above */')),'Old zero-losing fallback remains');
+assert.equal(calculateHouseholdTotals({advanceTransfer:230000,fixedExpenses:[],subscriptions:[],savings:[]},{_masterSnapshot:{advanceTransfer:0},variableExpenses:[]}).advance,0);
+console.log('PASS: six advance transfer UI paths preserve explicit zero; default and normal values preserved; zero snapshot');

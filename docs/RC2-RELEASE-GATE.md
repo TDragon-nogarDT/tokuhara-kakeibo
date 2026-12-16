@@ -1,0 +1,3 @@
+# RC2 release gate
+
+Required before staging approval: source and isolated staging regression suites, CSP and exact inventory, native Chromium concurrent save/ack, unknown outcome and reload protection, initiating tab closure retaining journal. This is a synthetic REST harness, not signed-in UI or Firebase validation. Tab closure is not whole-browser process termination. A late server commit after explicit acknowledgement, old tabs, other devices, deleted site storage and other write paths remain outside the guarantee. No automatic retries; explicit review required. Production release additionally requires authorized staging acceptance and explicit production approval. No deployment in this commit.

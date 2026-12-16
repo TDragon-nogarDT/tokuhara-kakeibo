@@ -1,0 +1,27 @@
+// Check the shipped module, not a copied implementation. Run in two time zones.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+const root=process.argv[2]||'.';
+const m=await import(pathToFileURL(path.resolve(root,'export-calendar.mjs')).href);
+const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+assert.equal(html.split('import { buildExpenseCsv, formatMonthLabel as Xo, formatDayLabel as tN, tkAssetPrevMonth, tkAssetMonthsBack, tkAssetMonthEnd, tkIncomeMonthLabel } from "./export-calendar.mjs";').length,2);
+assert(html.includes('function ode(t){return buildExpenseCsv(t,xu)}'));
+for(const name of ['tkAssetPrevMonth','tkAssetMonthsBack','tkAssetMonthEnd','tkIncomeMonthLabel'])assert(!html.includes('function '+name+'('));
+assert.equal(m.formatMonthLabel('2026-01'),'2026年1月');
+assert.equal(m.formatDayLabel('2024-02-29'),'2/29（木）');
+assert.equal(m.formatDayLabel('2027-01-01'),'1/1（金）');
+assert.equal(m.formatDayLabel(''),'');
+assert.equal(m.tkAssetPrevMonth('2027-01'),'2026-12');
+assert.deepEqual(m.tkAssetMonthsBack('2027-02',4),['2026-11','2026-12','2027-01','2027-02']);
+assert.equal(m.tkAssetMonthsBack('2027-02').length,12);
+assert.deepEqual(m.tkAssetMonthsBack('2027-02',0),[]);
+for(const [month,last] of [['2024-02','29'],['2026-02','28'],['2026-04','30'],['2026-12','31']])assert.equal(m.tkAssetMonthEnd(month),month+'-'+last);
+for(const [month,offset,expected] of [['2027-01',-1,'2026年12月'],['2026-12',1,'2027年1月'],['2026-12',0,'2026年12月'],['2026-01',13,'2027年2月']])assert.equal(m.tkIncomeMonthLabel(month,offset),expected);
+const rows=Object.freeze([Object.freeze({date:'2026-12-15',name:'=1+1',total:-100,tocchan:-50,sae:-50,category:'food',memo:'a,"b"\n次行'}),Object.freeze({name:'普通',total:0,category:'unknown',special:true})]);
+const categories=[];
+const csv=m.buildExpenseCsv(rows,id=>{categories.push(id);return id==='food'?'食費':'その他'});
+assert.deepEqual(categories,['food','unknown']);
+assert.equal(csv,'"日付","店名","合計","とっくん","さえさん","支払方法","カテゴリ","特別支出","メモ"\n"2026-12-15","\'=1+1","-100","-50","-50","","食費","いいえ","a,""b""\n次行"\n"","普通","0","0","0","","その他","はい",""');
+console.log('PASS: CSV output and calendar helpers, year/month boundaries, leap year, weekday labels; TZ='+process.env.TZ);
