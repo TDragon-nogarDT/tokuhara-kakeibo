@@ -11,8 +11,11 @@ export async function exportBackupSnapshot(meta={}, {tkRequireReadSession,isOffl
  if(!response.headers.get("ETag"))throw Error("バックアップ元のETagがありません");
  const data=await response.json();tkRequireReadSession(sessionUid);
  if(!data||typeof data!=="object"||Array.isArray(data))throw Error("家計データが存在しないか形式が不正です");
- tkValidateBackupData(data);
- return {...data,schemaVersion:1,_version:2,_date:new Date().toISOString(),...(meta._autoBackupBefore?{_autoBackupBefore:true}:{})};
+ // This operational probe is not household data. Never import it from a file.
+ // Restore retains its live value via current.data, protected by the root ETag.
+ const {_diagnostic_ping_v1: ignoredProbe, ...household}=data;
+ tkValidateBackupData(household);
+ return {...household,schemaVersion:1,_version:2,_date:new Date().toISOString(),...(meta._autoBackupBefore?{_autoBackupBefore:true}:{})};
 }
 export async function prepareRestoreBackup(backup,{tkRequireReadSession,getAuthTok,getAppCheckTok,rootUrl,request,tkValidateBackupData}){
  const sessionUid=tkRequireReadSession();
