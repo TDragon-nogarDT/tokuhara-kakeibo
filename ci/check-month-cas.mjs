@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url';
 const root=process.argv[2]||'.';
 const {readMonthCasState,putMonthCasState}=await import(pathToFileURL(path.resolve(root,'month-cas.mjs')).href);
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
-assert.equal(html.split('import { readMonthCasState, putMonthCasState } from "./month-cas.mjs";').length,2);
+assert.equal(html.split('import { readMonthCasState, putMonthCasState, monthSaveMarkers, finishMonthSave, acknowledgeMonthSaveMarkers, saveVerifiedMonthCasState, MONTH_SAVE_UNKNOWN } from "./month-cas.mjs";').length,2);
 assert(html.includes('function tkGetMonthCasState(month){return readMonthCasState(month,'));
 assert(html.includes('function tkPutMonthCasState(state,nextRaw){return putMonthCasState(state,nextRaw,'));
 function setup({offline=false,id='synthetic-id',app='synthetic-app',etag='synthetic-etag',raw='old',getStatus=200,putStatus=200,switchAt='',network=false}={}){

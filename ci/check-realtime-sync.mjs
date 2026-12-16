@@ -56,7 +56,7 @@ for(const options of [{signedIn:false},{loaded:false},{dbAvailable:false},{uid:n
 assert(html.includes('const month=C,seq=++tkLoadSeq.current;\n  W("");\n  tkMonthLoaded.current={month:null,raw:null};'));
 assert(html.includes('if(current.raw!==baseline.raw)throw Error('));
 assert(html.includes('if(tkMonthLoaded.current!==baseline||baseline.month!==month)throw Error('));
-assert(html.includes('await tkPutMonthCasState(current,encoded);'));
+assert(html.includes('await saveVerifiedMonthCasState(current,encoded,{storage:localStorage,makeId:()=>crypto.randomUUID(),tkRequireReadSession,put:tkPutMonthCasState,read:tkGetMonthCasState});'));
 assert(html.includes('if(tkMonthLoaded.current===baseline){tkMonthLoaded.current={month,raw:encoded};W("");O(nextProtected);}'));
-assert(html.indexOf('if(verified.raw!==encoded)throw Error(')<html.indexOf('if(tkMonthLoaded.current===baseline){tkMonthLoaded.current={month,raw:encoded};W("");O(nextProtected);}'));
+assert(html.indexOf('await saveVerifiedMonthCasState(current,encoded')<html.indexOf('if(tkMonthLoaded.current===baseline){tkMonthLoaded.current={month,raw:encoded};W("");O(nextProtected);}'));
 console.log('PASS: correct household subscription path; first/edit/delete/append/fixed/malformed changes notify only; same raw ignored; UID, sequence and unsubscribe guards; no baseline/display/cache writes; CAS guards retained');
