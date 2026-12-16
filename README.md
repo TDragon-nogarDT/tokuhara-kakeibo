@@ -5,7 +5,9 @@ GitHub Pagesで公開し、Firebase Authentication / Realtime Database、Firebas
 
 ## 現在の安定版
 
-- アプリバージョン: `v2026.09.27.0012`
+- 本番公開版（2026-12-14確認）: `v2026.12.13.ANNUAL-INCOME-RC2`
+- 検証公開版: `v2026.12.14.QUALITY-RC2-STAGING`（PR #14、実機確認待ち）
+- 開発候補: PR #18 `v2026.12.14.PRIVACY-CACHE-RC1`（CI合格、未公開）
 - 公開先: https://tdragon-nogardt.github.io/tokuhara-kakeibo/
 - デプロイ: GitHub Pages（`main` ブランチ）
 - アプリ本体: `index.html`
@@ -66,8 +68,8 @@ Finance Coreには、特に次のロジックを集約しています。
 - Firebase Authentication
 - Realtime Database Rules
 - Firebase App Check + reCAPTCHA Enterprise
-- Realtime DatabaseでApp Checkを強制適用
-- Cloudflare WorkerでFirebase ID Token / App Check Tokenを検証
+- Realtime DatabaseのApp Check強制設定は管理画面での現状確認が必要
+- Cloudflare WorkerでFirebase ID Token、許可UID、利用回数を検証。App Checkのサーバー側検証はWorker PR #4の改善候補（CI合格、未公開・実トークン未確認）
 - Anthropic APIキーをCloudflare Worker側のSecretとして管理
 - UID単位のAIレート制限
 - Origin / CORS制限
@@ -91,6 +93,8 @@ Finance Coreには、特に次のロジックを集約しています。
 - 未承認の外部JavaScript配信元が追加されていない
 - Firebase CDNの固定バージョンが意図せず変更されていない
 - 予期しない外部moduleが追加されていない
+- JavaScript構文、アプリとキャッシュのバージョン一致、財務・年収・認証・バックアップ・Service Workerの回帰テスト
+- 通常版・検証ビルドのHTML分割・再構成テスト（PR #19以降の候補）
 
 GitHub Actionsで `Supply Chain Check` が緑の✓になっていることを確認します。
 
@@ -154,7 +158,7 @@ Cloudflare WorkerのSecretは `wrangler secret put` で管理します。
 
 一方で、`v2026.09.27.0011` を基準にビルド済みHTMLを分解・再結合してバイト単位で再現する基準環境を作成し、その後、財務計算部分を `finance-core.mjs` として可読なモジュールへ分離しました。
 
-今後は巨大なビルド済みバンドルを一度に書き直さず、テストを追加しながら機能単位で可読なソースへ段階的に移行します。
+今後は巨大なビルド済みバンドルを一度に書き直さず、テストを追加しながら機能単位で可読なソースへ段階的に移行します。詳細は [ソース再建と保守性向上の手順](docs/SOURCE-RECOVERY.md) を参照してください。
 
 大きな変更の前にはGitチェックポイントまたはバックアップを確保し、構文確認・自動テスト・実機確認を行ってから本番へ反映します。
 
