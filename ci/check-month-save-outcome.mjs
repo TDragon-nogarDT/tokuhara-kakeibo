@@ -11,7 +11,7 @@ const integrity=await import(pathToFileURL(path.resolve(root,'month-integrity.mj
 const extract=(a,b)=>{const i=html.indexOf(a),j=html.indexOf(b,i+a.length);assert(i>=0&&j>i&&html.indexOf(a,i+1)===-1,a);return html.slice(i,j)};
 const refresh=extract('tkRefreshMonthPending=month=>{',',Gu=async()=>{');
 const handlers=extract('tkResolveMonthPending=async()=>{',',vN=async()=>');
-const wiring=extract('function tkGetMonthCasState(month){','// Full restoration must be atomic');
+const wiring=extract('async function tkWithMonthLock(month,work){','// Full restoration must be atomic');
 const month='2026-12',initial=JSON.stringify({variableExpenses:[],fixedOverrides:{}}),entry={name:'synthetic expense',date:'2026-12-01',method:'test',total:100};
 let ids=0,idClock=1700000000000;
 class TestDate extends Date{static now(){return ++idClock}}
@@ -20,14 +20,22 @@ function storage(){
  return {data,fail:false,failWrite:false,get length(){if(this.fail)throw Error('storage unavailable');return data.size},key:i=>[...data.keys()][i]??null,getItem:k=>data.get(k)??null,setItem(k,v){if(this.fail||this.failWrite)throw Error('quota exceeded');data.set(k,v)},removeItem:k=>data.delete(k)};
 }
 function server(raw=initial){return {raw,etag:1,puts:0,gets:0,mode:'success',readback:false};}
-function setup({db=server(),store=storage(),uid='A',confirm=true}={}){
+function lockManager(){
+ const held=new Set();
+ return {async request(name,options,callback){
+  assert.equal(options.mode,'exclusive');assert.equal(options.ifAvailable,true);
+  if(held.has(name))return callback(null);
+  held.add(name);try{return await callback({name})}finally{held.delete(name)}
+ }};
+}
+function setup({db=server(),store=storage(),uid='A',confirm=true,locks=lockManager(),putGate=null}={}){
  let active=uid,pending='',visible=JSON.parse(db.raw),cacheWrites=0,confirms=0,notices=[],guardCalls=0;
  const base={current:{month,raw:db.raw}},busy={current:false},seq={current:1};
  const deps={
   ...mod,tkValidateJointMonthChange:integrity.validateJointMonthChange,tkCreateVersionedMonth:integrity.createVersionedMonth,
   C:month,D:visible,R:{},$:false,t:{email:'test@example.invalid'},tkMonthLoaded:base,tkMonthBusy:busy,tkLoadSeq:seq,
   tkRequireReadSession(expected){guardCalls++;if(!active||active!==uid||(expected!==undefined&&expected!==active))throw Error('auth switched');return active},
-  navigator:{onLine:true},getAuthTok:async()=>'synthetic',getAppCheckTok:async()=>'synthetic',
+  navigator:{onLine:true,locks},getAuthTok:async()=>'synthetic',getAppCheckTok:async()=>'synthetic',
   Yue:{databaseURL:'https://synthetic.invalid'},S0:m=>m,pr:m=>m,
   fetch:async(_url,{method,headers,body})=>{
     if(method==='GET'){
@@ -36,7 +44,7 @@ function setup({db=server(),store=storage(),uid='A',confirm=true}={}){
       if(db.readback&&db.mode==='readback-changed'){db.raw=JSON.stringify({variableExpenses:[{id:'other'}]});db.etag++;}
       return {ok:true,status:200,headers:{get:()=>String(db.etag)},json:async()=>db.raw};
     }
-    assert.equal(method,'PUT');db.puts++;
+    assert.equal(method,'PUT');db.puts++;if(putGate)await putGate;
     assert.equal(store.data.size>0,true,'journal must exist before PUT');
     if(db.mode==='conflict'||headers['if-match']!==String(db.etag))return {ok:false,status:412};
     if(!['no-commit-lost','no-commit-500','no-commit-403'].includes(db.mode)){db.raw=JSON.parse(body);db.etag++}
@@ -102,3 +110,21 @@ assert(html.includes('onClick:tkResolveMonthPending'));
 assert(html.includes('tkMonthLoaded.current={month,raw};tkRefreshMonthPending(month);'));
 assert(html.includes('window.addEventListener("storage",refresh);'));
 console.log('PASS: verified joint-month save outcomes; persistent lock after uncertain PUT/readback, reload/retry blocked, explicit read-only acknowledgement, auth/ETag/storage guards');
+
+{
+ const db=server(),store=storage(),locks=lockManager();let release;
+ const gate=new Promise(r=>release=r);
+ const a=setup({db,store,locks,putGate:gate}),b=setup({db,store,locks});
+ const saving=a.add();
+ while(!db.puts)await new Promise(r=>setImmediate(r));
+ try{
+  await b.resolve();assert.equal(b.confirms(),0);assert.match(b.notices.at(-1).msg,/別タブ/);
+  assert.equal(store.data.size,1);
+  await assert.rejects(b.add,/別タブ/);assert.equal(db.puts,1);
+ }finally{release();await saving}
+ assert.equal(store.data.size,0);assert.equal(count(a),1);
+}
+{
+ const t=setup({locks:{}});await assert.rejects(t.add,/対応していません/);assert.equal(t.db.puts,0);
+}
+console.log('PASS: shared browser lock rejects concurrent save and acknowledgement, unsupported browser fails closed');
