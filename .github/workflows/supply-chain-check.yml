@@ -93,3 +93,14 @@ jobs:
           CHROME="$(command -v google-chrome || command -v chromium)"
           "$CHROME" --version
           node ci/check-staging-browser.mjs "$RUNNER_TEMP/staging-verified-public" "$RUNNER_TEMP/browser-test/node_modules/playwright-core/index.mjs" "$CHROME"
+
+      - name: Install isolated RC2 browser driver
+        if: github.event_name == 'pull_request' && github.head_ref == 'fix/month-save-lock-20261216'
+        run: npm install --prefix "$RUNNER_TEMP/rc2-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
+      - name: Test native Web Locks with synthetic REST in Chromium
+        if: github.event_name == 'pull_request' && github.head_ref == 'fix/month-save-lock-20261216'
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          CHROME="$(command -v google-chrome || command -v chromium)"
+          node ci/check-month-save-browser.mjs /tmp/kakeibo-staging-test/public "$RUNNER_TEMP/rc2-browser/node_modules/playwright-core/index.mjs" "$CHROME"
