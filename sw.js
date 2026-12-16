@@ -1,5 +1,5 @@
 // Cache only this application’s static shell. Never cache household data or arbitrary URLs.
-const CACHE_VERSION = "v2026.12.16.SAVE-LOCK-RC2";
+const CACHE_VERSION = "v2026.12.17.EXPENSE-CHECK-RC1";
 const CACHE_NAME = `tokuhara-kakeibo-${CACHE_VERSION}`;
 const CACHE_PREFIX = CACHE_NAME.slice(0,-CACHE_VERSION.length);
 const APP_SHELL = ["./", "./index.html", "./finance-core.mjs", "./nextphase.html", "./asset-phase2b.mjs", "./month-integrity.mjs", "./receipt-integrity.mjs", "./split-integrity.mjs", "./ai-integrity.mjs", "./export-calendar.mjs", "./backup-integrity.mjs", "./personal-recurring.mjs", "./auth-session.mjs", "./local-cache.mjs", "./cloud-read.mjs", "./cloud-save.mjs", "./month-cas.mjs", "./backup-transport.mjs"];
