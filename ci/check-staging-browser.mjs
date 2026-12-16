@@ -6,7 +6,8 @@ import http from 'node:http';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {publicFiles,shellPaths} from './public-files.mjs';
-const [root,playwright,chrome]=process.argv.slice(2);
+const [root,playwright,chrome,expectedVersion="v2026.12.15.BACKUP-TRANSPORT-RC1-STAGING"]=process.argv.slice(2);
+assert(/^v[0-9A-Za-z.-]+-STAGING$/.test(expectedVersion),"Explicit staging version required");
 const {chromium}=await import(pathToFileURL(playwright).href);
 const base='http://localhost:8787';
 let hits=[];
@@ -36,12 +37,12 @@ try{
    await page.locator('input[type=email]').waitFor({state:'visible',timeout:20000});
    await page.locator('input[type=password]').waitFor({state:'visible',timeout:10000});
    assert.equal(await page.getByRole('button',{name:'ログイン',exact:true}).count(),1);
-   assert.match(await page.title(),/検証環境.*BACKUP-TRANSPORT-RC1-STAGING/);
+   assert((await page.title()).includes("検証環境")&&(await page.title()).includes(expectedVersion));
    await page.waitForFunction(()=>!!navigator.serviceWorker.controller,null,{timeout:15000});
    const state=await page.evaluate(async()=>{
     return {version:window.APP_VERSION,ribbon:getComputedStyle(document.body,'::after').content,manifest:JSON.parse(decodeURIComponent(document.querySelector('link[rel=manifest]').href.split(',').slice(1).join(',')))};
    });
-   assert.equal(state.version,'v2026.12.15.BACKUP-TRANSPORT-RC1-STAGING');
+   assert.equal(state.version,expectedVersion);
    assert.match(state.ribbon,/本番データは使用しない/);
    assert.equal(state.manifest.start_url,'/');assert.equal(state.manifest.display,'standalone');
    const expected='tokuhara-kakeibo-staging-'+state.version;
