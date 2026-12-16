@@ -61,7 +61,7 @@ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(8
 let browser;
 try{
  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost','--disable-background-networking','--no-proxy-server']});
- for(const [label,scenario] of [['success','success'],['lost-put-response','commit-lost'],['committed-http-500','commit-500'],['unknown-readback','readback-lost'],['unknown-no-commit','no-commit-lost'],['conflict','conflict']]){
+ for(const [label,scenario] of [['success','success'],['lost-put-response','commit-lost'],['committed-http-500','commit-500'],['unknown-readback','readback-lost'],['unknown-no-commit','no-commit-lost'],['conflict','conflict'],['tab-closed','tab-closed']]){
   raw=initial;etag=1;puts=0;gets=0;mode=scenario;readback=false;
   const context=await browser.newContext({serviceWorkers:'block'});
   try{
@@ -82,11 +82,33 @@ try{
     if(mode!=='no-commit-lost'){raw=JSON.parse(req.postData());etag++;}
     readback=true;
     if(['commit-lost','no-commit-lost'].includes(mode))return route.abort('failed');
+    if(mode==='tab-closed')return route.fulfill({status:200,body:'null'}).catch(()=>{});
     return route.fulfill({status:mode==='commit-500'?500:200,contentType:'application/json',body:'null'});
    });
    const open=async()=>{const p=await context.newPage();p.on('pageerror',e=>errors.push(e.message));await p.goto(base+'/');await p.waitForFunction(()=>!!window.test);return p};
    const page=await open(),viewer=await open(),state=p=>p.evaluate(()=>window.test.state());
    const count=()=>JSON.parse(raw).variableExpenses.length;
+   if(scenario==='tab-closed'){
+    putGate=new Promise(r=>releasePut=r);
+    const saving=page.evaluate(()=>window.test.add()).catch(()=>null);
+    try{
+     await viewer.waitForFunction(()=>window.test.state().markers.length===1);
+     while(!puts)await new Promise(r=>setTimeout(r,10));
+     await page.close();
+     await saving;
+     assert.equal((await state(viewer)).markers.length,1);
+     assert.match(await viewer.evaluate(()=>window.test.add()),/保存結果が未確定/);
+     assert.equal(puts,1);
+    }finally{releasePut();putGate=null;}
+    // Model a server that commits after the initiating tab has closed.
+    await viewer.waitForFunction(()=>window.test.state().markers.length===1);
+    await viewer.reload();await viewer.waitForFunction(()=>!!window.test);
+    assert.equal((await state(viewer)).pending,'pending');
+    assert.match(await viewer.evaluate(()=>window.test.add()),/保存結果が未確定/);
+    assert.equal(puts,1);
+    console.log('PASS: closed initiating tab retains journal and blocks automatic retry');
+    continue;
+   }
    if(scenario==='success'){
     putGate=new Promise(r=>releasePut=r);
     const saving=page.evaluate(()=>window.test.add());
