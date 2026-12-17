@@ -18,6 +18,7 @@ run('ci/check-app.mjs',[root]);
 run('ci/check-module-graph.mjs',[root,...(mode==='staging'?['--exact']:[])],['--experimental-vm-modules']);
 for(const name of ['finance','asset-analysis','synthetic-acceptance','backup-integrity','personal-recurring','local-cache','cloud-read','cloud-save','month-cas','month-save-outcome','realtime-sync','source-layout','ai-integrity'])run('ci/check-'+name+'.mjs',[root]);
 for(const name of ['income','auth','rest-auth','auth-session','backup','source-boundaries'])run('ci/check-'+name+'.mjs',[html]);
+run('ci/audit-joint-expenses.mjs',['--test',root]);
 run('ci/check-sw.mjs',[sw]);
 for(const TZ of ['Asia/Tokyo','UTC'])run('ci/check-export-calendar.mjs',[root],[],{TZ});
 console.log('PASS: complete reviewed '+mode+' release regression suite');
