@@ -47,14 +47,29 @@ export function validateJointMonthChange(month,currentRaw,next) {
   const prev=indexRows(previous.variableExpenses),after=indexRows(next.variableExpenses);
   const removed=[...prev.keys()].filter(id=>!after.has(id));
   if(removed.length>1)throw new Error(`既存明細が${removed.length}件同時に消える操作を検知しました。保存を中止しました`);
+  const signature=row=>JSON.stringify([row.date,String(row.name??'').normalize('NFKC').trim(),row.total]);
+  const counts=new Map();
+  for(const row of after.values()){
+    const key=signature(row);
+    counts.set(key,(counts.get(key)||0)+1);
+  }
+  let duplicate=null;
   for(const [id,row] of after) {
     const old=prev.get(id);
-    if(row.date && String(row.date).slice(0,7)!==month && (!old || old.date!==row.date)) {
-      throw new Error('新規・変更した取引日が対象月と異なります。保存を中止しました');
-    }
+    if(old && same(old,row))continue;
+    const date=row.date;
+    if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||
+       !Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)
+      throw new Error('取引日を実在する日付にしてください');
+    if(date.slice(0,7)!==month)throw new Error('取引日が対象月と異なります。保存を中止しました');
+    const {total,tocchan,sae}=row;
+    if(![total,tocchan,sae].every(Number.isFinite)||Math.abs(tocchan+sae-total)>1e-8)
+      throw new Error('2人の分担額の合計を支出額に合わせてください');
+    const key=signature(row);
+    if(counts.get(key)>1 && (!old||signature(old)!==key))duplicate??=row;
   }
   if(previous[HISTORY_FIELD]!==undefined&&!Array.isArray(previous[HISTORY_FIELD]))throw new Error('変更履歴が破損しているため保存を中止しました');
-  return {previousCount:prev.size,nextCount:after.size,removedCount:removed.length};
+  return {previousCount:prev.size,nextCount:after.size,removedCount:removed.length,duplicate};
 }
 
 // 差分履歴は連続した鎖でなければ復元できないため、古い先頭からのみ削除する。

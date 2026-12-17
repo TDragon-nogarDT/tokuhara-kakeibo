@@ -12,7 +12,7 @@ const extract=(a,b)=>{const i=html.indexOf(a),j=html.indexOf(b,i+a.length);asser
 const refresh=extract('tkRefreshMonthPending=month=>{',',Gu=async()=>{');
 const handlers=extract('tkResolveMonthPending=async()=>{',',vN=async()=>');
 const wiring=extract('async function tkWithMonthLock(month,work){','// Full restoration must be atomic');
-const month='2026-12',initial=JSON.stringify({variableExpenses:[],fixedOverrides:{}}),entry={name:'synthetic expense',date:'2026-12-01',method:'test',total:100};
+const month='2026-12',initial=JSON.stringify({variableExpenses:[],fixedOverrides:{}}),entry={name:'synthetic expense',date:'2026-12-01',method:'test',total:100,tocchan:50,sae:50};
 let ids=0,idClock=1700000000000;
 class TestDate extends Date{static now(){return ++idClock}}
 function storage(){
@@ -128,3 +128,22 @@ console.log('PASS: verified joint-month save outcomes; persistent lock after unc
  const t=setup({locks:{}});await assert.rejects(t.add,/対応していません/);assert.equal(t.db.puts,0);
 }
 console.log('PASS: shared browser lock rejects concurrent save and acknowledgement, unsupported browser fails closed');
+
+{
+ const row={...entry,id:'a',tocchan:29.5,sae:70.5};
+ const verify=(prev,next)=>integrity.validateJointMonthChange(month,JSON.stringify({variableExpenses:prev}),{variableExpenses:next});
+ assert.equal(verify([], [row]).duplicate,null);
+ assert.equal(verify([row],[{...row,memo:'changed'}]).duplicate,null);
+ for(const patch of [{date:'2026-12-32'},{date:''},{date:'2026-11-30'},{tocchan:30},{sae:null},{total:NaN}])
+   assert.throws(()=>verify([row],[{...row,...patch}]));
+ const other={...row,id:'b',name:'different'};
+ assert.equal(verify([row,other],[row,{...row,id:'b'}]).duplicate.id,'b');
+ assert.equal(verify([row,other],[other]).duplicate,null);
+ const t=setup({confirm:false});
+ await t.add();
+ await assert.rejects(t.add,/重複/);
+ assert.equal(t.confirms(),1);assert.equal(t.db.puts,1);assert.equal(t.store.data.size,0);
+ const approved=setup({db:t.db,confirm:true});
+ await approved.add();assert.equal(approved.confirms(),1);assert.equal(count(approved),2);
+}
+console.log('PASS: duplicate cancellation/approval, date and share guards');
