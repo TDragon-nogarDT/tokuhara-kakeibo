@@ -38,7 +38,7 @@ const ${refresh},${handlers};
 const current=await tkGetMonthCasState(C);D=JSON.parse(current.raw);tkMonthLoaded.current={month:C,raw:current.raw};
 tkRefreshMonthPending(C);window.addEventListener("storage",()=>tkRefreshMonthPending(C));
 window.test={
- async add(){try{await pN({name:"synthetic expense",date:"2026-12-01",method:"test",total:100});return "ok"}catch(e){return String(e.message||e)}},
+ async add(){try{await pN({name:"synthetic expense",date:"2026-12-01",method:"test",total:100,tocchan:50,sae:50});return "ok"}catch(e){return String(e.message||e)}},
  async resolve(value){confirm=value;await tkResolveMonthPending();return {pending,confirms,notices}},
  state(){return {pending,count:D.variableExpenses.length,cacheWrites,markers:monthSaveMarkers(localStorage,"browser-test",C),notices,confirms}}
 };
