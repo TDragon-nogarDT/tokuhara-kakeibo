@@ -22,6 +22,8 @@ run('ci/audit-joint-expenses.mjs',['--test',root]);
 run('ci/audit-financial-integrity.mjs',['--test',root]);
 run('ci/check-backup-generation.mjs',[root]);
 run('ci/check-onedrive-backup.mjs');
+run('ci/check-onedrive-auth.mjs');
+run('ci/check-backup-job.mjs');
 run('ci/check-sw.mjs',[sw]);
 for(const TZ of ['Asia/Tokyo','UTC'])run('ci/check-export-calendar.mjs',[root],[],{TZ});
 console.log('PASS: complete reviewed '+mode+' release regression suite');
