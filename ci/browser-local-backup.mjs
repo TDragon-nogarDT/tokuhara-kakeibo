@@ -1,0 +1,123 @@
+// Browser-compatible, no network, Microsoft app registration, paid KMS, or Firebase write.
+// This prototype must not be included in public app assets before explicit review.
+import {tkValidateBackupData,tkRestoreDeepEqual} from '../backup-integrity.mjs';
+const MAX=32*1024*1024,ENC_MAX=46*1024*1024;
+const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
+const check=(ok,code)=>{if(!ok)throw Error(code)};
+const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
+const iso=s=>typeof s==='string'&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString()===s;
+const random=n=>crypto.getRandomValues(new Uint8Array(n));
+const b64=a=>{let text='';for(let i=0;i<a.length;i+=8192)text+=String.fromCharCode(...a.subarray(i,i+8192));return btoa(text)};
+function unb64(s,max){
+ check(typeof s==='string'&&s.length>0&&s.length<=Math.ceil(max/3)*4&&/^[A-Za-z0-9+/]+={0,2}$/.test(s),'INVALID_ENCRYPTED_FILE');
+ let raw;try{raw=atob(s)}catch{throw Error('INVALID_ENCRYPTED_FILE')}
+ const a=Uint8Array.from(raw,x=>x.charCodeAt(0));check(a.length<=max&&b64(a)===s,'INVALID_ENCRYPTED_FILE');return a;
+}
+const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+const keyOk=k=>k&&k.type==='secret'&&k.extractable===false&&k.algorithm?.name==='HKDF'&&k.usages.length===1&&k.usages.includes('deriveKey');
+const toCode=bytes=>b64(bytes).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+export async function importRecoveryCode(code){
+ check(typeof code==='string'&&/^[A-Za-z0-9_-]{43}$/.test(code),'INVALID_RECOVERY_CODE');
+ const bytes=unb64(code.replace(/-/g,'+').replace(/_/g,'/')+'=',32);
+ try{check(bytes.length===32&&toCode(bytes)===code,'INVALID_RECOVERY_CODE');
+  return await crypto.subtle.importKey('raw',bytes,'HKDF',false,['deriveKey'])}
+ finally{bytes.fill(0)}
+}
+export async function createRecoveryMaterial(){
+ const bytes=random(32);try{
+  const recoveryCode=toCode(bytes),key=await crypto.subtle.importKey('raw',bytes,'HKDF',false,['deriveKey']);
+  return {recoveryCode,key}; // display once to operator; never log or sync code
+ }finally{bytes.fill(0)}
+}
+async function derive(key,salt){
+ check(keyOk(key),'RECOVERY_KEY_REQUIRED');
+ return crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt,info:encoder.encode('tk-local-backup-v1')},key,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+}
+function validated(snapshot){
+ check(snapshot&&typeof snapshot==='object'&&!Array.isArray(snapshot)&&snapshot.schemaVersion===1&&snapshot._version===2&&iso(snapshot._date),'INVALID_SNAPSHOT');
+ const {schemaVersion,_version,_date,...data}=snapshot;
+ try{tkValidateBackupData(data)}catch{throw Error('INVALID_SNAPSHOT')}
+}
+const nameFor=id=>{check(uuid(id),'INVALID_ID');return 'tk-kakeibo-'+id+'.tkb'};
+export async function sealLocalBackup(snapshot,key){
+ validated(snapshot);
+ const data=encoder.encode(JSON.stringify(snapshot));check(data.length<=MAX,'BACKUP_TOO_LARGE');
+ const id=crypto.randomUUID(),salt=random(32),iv=random(12);
+ try{
+  const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encoder.encode('tk-local-backup-v1:'+id),tagLength:128},await derive(key,salt),data);
+  const bytes=encoder.encode(JSON.stringify({v:1,id,salt:b64(salt),iv:b64(iv),data:b64(new Uint8Array(encrypted))}));
+  check(bytes.length<=ENC_MAX,'BACKUP_TOO_LARGE');return {id,name:nameFor(id),bytes,sha256:await digest(bytes)};
+ }finally{data.fill(0)}
+}
+export async function unsealLocalBackup(bytes,key,{expectedHash,expectedId}={}){
+ check(bytes instanceof Uint8Array&&bytes.length>0&&bytes.length<=ENC_MAX,'INVALID_ENCRYPTED_FILE');
+ if(expectedHash!==undefined)check(await digest(bytes)===expectedHash,'BACKUP_HASH_MISMATCH');
+ let e;try{e=JSON.parse(decoder.decode(bytes))}catch{throw Error('INVALID_ENCRYPTED_FILE')}
+ check(e&&Object.keys(e).sort().join(',')==='data,id,iv,salt,v'&&e.v===1&&uuid(e.id)&&(expectedId===undefined||e.id===expectedId),'INVALID_ENCRYPTED_FILE');
+ const salt=unb64(e.salt,32),iv=unb64(e.iv,12),data=unb64(e.data,MAX+16);
+ check(salt.length===32&&iv.length===12&&data.length>=16,'INVALID_ENCRYPTED_FILE');
+ let plain;try{
+  plain=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:encoder.encode('tk-local-backup-v1:'+e.id),tagLength:128},await derive(key,salt),data));
+ }catch{throw Error('DECRYPTION_FAILED')}
+ try{const snapshot=JSON.parse(decoder.decode(plain));validated(snapshot);return snapshot}
+ finally{plain.fill(0)}
+}
+// The user must explicitly select this dedicated folder UNDER their OneDrive sync root.
+// Browser APIs cannot confirm the actual OneDrive account or cloud sync status.
+export const FOLDER_NAME='Tokuhara-Kakeibo-Backup';
+export function localFolderDestination(handle){
+ check(handle?.kind==='directory'&&handle.name===FOLDER_NAME,'WRONG_BACKUP_FOLDER');
+ async function permission(){
+  check(typeof handle.queryPermission==='function'&&await handle.queryPermission({mode:'readwrite'})==='granted','FOLDER_PERMISSION_REQUIRED');
+ }
+ return {
+  permission,
+  async createOnly(archive){
+   await permission();
+   check(archive.name===nameFor(archive.id)&&archive.bytes instanceof Uint8Array&&await digest(archive.bytes)===archive.sha256,'INVALID_ENCRYPTED_FILE');
+   // Existing random name is rejected. Web File System Access has no true create-exclusive
+   // operation: protection is probabilistic across processes, strengthened by exclusive writer where supported.
+   try{await handle.getFileHandle(archive.name);throw Error('BACKUP_ALREADY_EXISTS')}
+   catch(error){if(error?.name!=='NotFoundError')throw error}
+   const file=await handle.getFileHandle(archive.name,{create:true});
+   const prior=await file.getFile();check(prior.size===0,'BACKUP_ALREADY_EXISTS');
+   const writer=await file.createWritable({keepExistingData:false,mode:'exclusive'});
+   try{await writer.write(archive.bytes);await writer.close()}
+   catch{try{await writer.abort()}catch{}throw Error('LOCAL_WRITE_UNCONFIRMED')}
+  },
+  async readExact(id){
+   await permission();
+   const h=await handle.getFileHandle(nameFor(id)),file=await h.getFile();
+   check(file.size>0&&file.size<=ENC_MAX,'INVALID_ENCRYPTED_FILE');return new Uint8Array(await file.arrayBuffer());
+  }
+ };
+}
+const slotOf=t=>new Date(t).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
+// Called only while the app is active, after a secure Firebase read session is verified.
+// Store must perform atomic claim/record/finish. No retry after ambiguous write, no deletion.
+// A successful status is LOCAL only; OneDrive cloud synchronization is not proven.
+export async function runLocalBackup({now=Date.now,store,getSnapshot,destination,key,assertSession}){
+ const slot=slotOf(now());
+ try{check(keyOk(key),'RECOVERY_KEY_REQUIRED');await destination.permission();await assertSession()}
+ catch{return {status:'setup-required',slot}}
+ let claimed;try{claimed=await store.claim(slot)}catch{return {status:'state-unavailable',slot}}
+ if(!claimed)return {status:'skipped',slot};
+ let phase='capture',ticket=null;
+ try{
+  const snapshot=await getSnapshot();await assertSession();validated(snapshot);
+  const captured=Date.parse(snapshot._date),t=now();
+  check(captured<=t+120000&&captured>=t-10*60000,'STALE_SNAPSHOT');
+  phase='encrypt';const archive=await sealLocalBackup(snapshot,key);await assertSession();
+  ticket={id:archive.id,sha256:archive.sha256};phase='record';
+  check(await store.record(slot,ticket)===true,'STATE_CONFLICT');
+  phase='write';await assertSession();await destination.createOnly(archive);
+  phase='verify';const received=await destination.readExact(archive.id);
+  const restored=await unsealLocalBackup(received,key,{expectedId:archive.id,expectedHash:archive.sha256});
+  check(tkRestoreDeepEqual(snapshot,restored),'BACKUP_VERIFY_MISMATCH');await assertSession();
+  phase='finish';check(await store.finish(slot,{status:'local-verified',ticket})===true,'STATE_CONFLICT');
+  return {status:'local-verified',slot,cloudSync:'unverified'};
+ }catch{
+  try{await store.finish(slot,{status:'review',ticket,phase})}catch{}
+  return {status:'review',slot,phase};
+ }
+}
