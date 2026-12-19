@@ -104,3 +104,16 @@ jobs:
           set -euo pipefail
           CHROME="$(command -v google-chrome || command -v chromium)"
           node ci/check-month-save-browser.mjs /tmp/kakeibo-staging-test/public "$RUNNER_TEMP/rc2-browser/node_modules/playwright-core/index.mjs" "$CHROME"
+
+      - name: Install isolated OneDrive synthetic browser driver
+        if: github.event_name == 'pull_request' && github.head_ref == 'automation/zero-cost-local-onedrive-20261218'
+        run: npm install --prefix "$RUNNER_TEMP/onedrive-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
+
+      - name: Test synthetic encrypted backup download and verification in Chromium
+        if: github.event_name == 'pull_request' && github.head_ref == 'automation/zero-cost-local-onedrive-20261218'
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          CHROME="$(command -v google-chrome || command -v chromium)"
+          "$CHROME" --version
+          node ci/check-browser-mobile-folder-ui.mjs "$RUNNER_TEMP/onedrive-browser/node_modules/playwright-core/index.mjs" "$CHROME"
