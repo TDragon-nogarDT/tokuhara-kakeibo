@@ -69,11 +69,11 @@ try{
     const outside=fields.filter(e=>{const b=e.getBoundingClientRect();return b.left<box.left-1||b.right>box.right+1||b.width<24||b.height<39;}).map(e=>e.getAttribute('aria-label')||e.textContent||e.className);
     area.scrollTop=area.scrollHeight;const after=footer.getBoundingClientRect();
     const last=area.querySelector('input[aria-label="レシート税込支払総額"]').getBoundingClientRect(),scroll=area.getBoundingClientRect();
-    return {width:box.width,top:box.top,overflow:area.scrollWidth-area.clientWidth,save:save.bottom<=innerHeight+1&&save.top>=0&&save.height>=48,stable:Math.abs(save.top-after.top)<1,last:last.top>=scroll.top-1&&last.bottom<=scroll.bottom+1,outside,scrollable:area.scrollTop>start};
+    return {width:box.width,top:box.top,overflow:area.scrollWidth-area.clientWidth,save:save.bottom<=innerHeight+1&&save.top>=0&&save.height>=48,stable:Math.abs(save.top-after.top)<1,last:last.top>=scroll.top-1&&last.bottom<=scroll.bottom+1,outside,needsScroll:area.scrollHeight>area.clientHeight+1,scrollable:area.scrollTop>start};
    });
    const label=theme+' '+(item?'edit':'add')+' '+width+'x'+height;
    assert(metrics.width<=Math.min(740,width)+1&&metrics.top>=0,label+' sheet '+JSON.stringify(metrics));
-   assert(metrics.overflow<=1&&metrics.save&&metrics.stable&&metrics.last&&metrics.outside.length===0&&metrics.scrollable,label+' '+JSON.stringify(metrics));
+   assert(metrics.overflow<=1&&metrics.save&&metrics.stable&&metrics.last&&metrics.outside.length===0&&(!metrics.needsScroll||metrics.scrollable)&&(height!==400||metrics.scrollable),label+' '+JSON.stringify(metrics));
   }
  }
  console.log('PASS: actual expense DOM/CSS, 8 widths/heights, dark/light, add/edit, fixed footer and scroll');
