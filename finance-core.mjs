@@ -629,3 +629,60 @@ export function buildLifePlan(input){
     stressMonthlyPayment:stress?.monthly??null,stressRate:stress?rate+1:null,
     rent:simulate(false,loan),buy:simulate(true,loan),stress:stress?simulate(true,stress):null};
 }
+
+// Income reconciliation: paired gross/net values only. Legacy zero is both a
+// default and a possible actual amount, so never assume zero is a confirmed payment.
+export function describeIncomePair(grossValue,netValue){
+  const value=v=>{
+    if(v===null||v===undefined||v==='')return null;
+    if(typeof v!=='number'&&(typeof v!=='string'||!/^\d+$/.test(v.trim())))return NaN;
+    const n=Number(v);return Number.isSafeInteger(n)&&n>=0&&n<=1e9?n:NaN;
+  };
+  const gross=value(grossValue),net=value(netValue);
+  const status=Number.isNaN(gross)||Number.isNaN(net)?'inconsistent':
+    !(gross>0)&&!(net>0)?'zero_or_unknown':
+    !(gross>0)?'gross_missing':!(net>0)?'net_missing':
+    net>gross?'inconsistent':'paired';
+  return {status,gross:Number.isFinite(gross)?gross:null,net:Number.isFinite(net)?net:null,
+    difference:status==='paired'?gross-net:null};
+}
+function summarizeIncomePairs(rows){
+  const paired=rows.filter(r=>r.status==='paired');
+  const gross=paired.reduce((n,r)=>n+r.gross,0),net=paired.reduce((n,r)=>n+r.net,0);
+  const counts={paired:0,gross_missing:0,net_missing:0,inconsistent:0,zero_or_unknown:0,missing_record:0,future:0};
+  for(const row of rows)counts[row.status]++;
+  return {counts,eligible:rows.length-counts.future,gross:paired.length?gross:null,net:paired.length?net:null,
+    difference:paired.length?gross-net:null,rate:paired.length?(gross-net)/gross*100:null};
+}
+/** Input array: [person0, person1] for January through following January.
+ * Salaries belong to the previous payment month; bonuses to the same month.
+ * Future payment months are excluded from the new comparison, not from legacy
+ * totals. No inferred tax rates, taxable income, or withholding obligations. */
+export function buildIncomeDeductionReport({year,currentMonth,records}){
+  if(!Number.isInteger(year)||year<1900||year>9998||!reportMonthKey(currentMonth)||!Array.isArray(records)||records.length!==26)throw Error('給与・賞与の集計条件が不正です');
+  const people=['tocchan','sae'].map((person,p)=>{
+    const rows=[];
+    for(let m=1;m<=12;m++){
+      const payMonth=String(year)+'-'+String(m).padStart(2,'0');
+      for(const [kind,i,g,n] of [['salary',m,'grossIncome','income'],['bonus',m-1,'grossBonus','bonus']]){
+        const record=records[i*2+p];
+        const sourceMonth=kind==='salary'?(m===12?String(year+1)+'-01':String(year)+'-'+String(m+1).padStart(2,'0')):payMonth;
+        const pair=payMonth>currentMonth?{status:'future',gross:null,net:null,difference:null}:record==null?{status:'missing_record',gross:null,net:null,difference:null}:describeIncomePair(record[g],record[n]);
+        rows.push({kind,payMonth,sourceMonth,...pair});
+      }
+    }
+    return {person,rows,salary:summarizeIncomePairs(rows.filter(r=>r.kind==='salary')),bonus:summarizeIncomePairs(rows.filter(r=>r.kind==='bonus')),total:summarizeIncomePairs(rows)};
+  });
+  return {year,currentMonth,people,household:summarizeIncomePairs(people.flatMap(p=>p.rows))};
+}
+/** Compare user-entered actual payroll-line amounts for exactly the paired
+ * payment records. The residual is a reconciliation difference, not tax. */
+export function reconcileIncomeDeductions(summary,input){
+  if(!summary||summary.difference===null||!Number.isSafeInteger(summary.difference)||summary.difference<0||!summary.counts?.paired)throw Error('額面・手取りの比較対象がありません');
+  const amounts={};
+  for(const [key,label] of [['incomeTax','所得税'],['residentTax','住民税'],['social','社会保険料等'],['other','その他控除'],['adjustments','控除以外の手取り増加']]){
+    amounts[key]=planAmount(input?.[key],label,1e9);
+  }
+  const listed=amounts.incomeTax+amounts.residentTax+amounts.social+amounts.other-amounts.adjustments;
+  return {difference:summary.difference,listed,residual:summary.difference-listed,amounts};
+}
