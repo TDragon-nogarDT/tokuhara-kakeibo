@@ -1,0 +1,106 @@
+name: OneSync Synthetic Preview (24h)
+
+on:
+  push:
+    branches: [automation/onesync-preview-20261219]
+    paths: ['.github/workflows/onesync-preview-20261219.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onesync-preview-20261219
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.repository_id == '1269955899' && github.ref == 'refs/heads/automation/onesync-preview-20261219' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout reviewed synthetic candidate only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 2ba4aa632b0dd5ff598e6e0c278929eb1ea187c9
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify exact synthetic-only build
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '2ba4aa632b0dd5ff598e6e0c278929eb1ea187c9'
+          node ci/check-browser-local-backup.mjs
+          node ci/check-browser-mobile-backup.mjs
+          node ci/check-browser-mobile-folder-ui-node.mjs
+          mkdir "$RUNNER_TEMP/onesync-preview"
+          node ci/build-onesync-smoke.mjs "$RUNNER_TEMP/onesync-preview/public"
+          cd "$RUNNER_TEMP/onesync-preview"
+          cat > expected.sha256 <<'EOF'
+          921d6ffa8aa7269cce6766cf5229869db0c3d9f316922b54693776c84ce78b41  public/index.html
+          c6c518682f136d22a45d7a08c5d1e54c421448b369ae9f66418055a276f9483d  public/ci/check-browser-mobile-folder.mjs
+          8223e9cdd0101fcd11f4e350cd3c9247faa7af24580f48f269e79a0634c3501a  public/ci/browser-local-backup.mjs
+          3cb40ddcc97ff566fd1c483727d89fc4618096c37a61f57e897bb111f99ec501  public/ci/browser-mobile-backup.mjs
+          7b1c56e425389d3608fd457ab941d954b77a955001263d3c44059b69399bd36b  public/backup-integrity.mjs
+          EOF
+          sha256sum --check expected.sha256
+          test "$(find public -type f | wc -l)" -eq 5
+          test -z "$(find public -type l -print)"
+          cat > firebase.json <<'EOF'
+          {"hosting":{"site":"tokuhara-kakeibo-staging","public":"public","ignore":[],"headers":[{"source":"**","headers":[{"key":"Cache-Control","value":"no-store"},{"key":"X-Content-Type-Options","value":"nosniff"}]}]}}
+          EOF
+          curl --fail --silent --show-error --max-time 30 --max-filesize 5000000 'https://tokuhara-kakeibo-staging.web.app/index.html?onesync-preview-before=20261219' | sha256sum | cut -d' ' -f1 > live-before.sha256
+      - name: Install previously pinned Firebase CLI
+        run: npm install --global --no-audit --no-fund firebase-tools@15.38.1
+      - name: Authenticate using existing staging identity only
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          project_id: tokuhara-kakeibo-staging
+          workload_identity_provider: projects/930014725370/locations/global/workloadIdentityPools/github-staging-pool/providers/github-staging
+          service_account: github-staging-deploy@tokuhara-kakeibo-staging.iam.gserviceaccount.com
+          create_credentials_file: true
+          export_environment_variables: true
+      - name: Create preview channel only, never live deploy
+        run: |
+          set -euo pipefail
+          test -f "$GOOGLE_APPLICATION_CREDENTIALS"
+          cd "$RUNNER_TEMP/onesync-preview"
+          sha256sum --check expected.sha256
+          test "$(find public -type f | wc -l)" -eq 5
+          test -z "$(find public -type l -print)"
+          test "$(git --version | wc -l)" -eq 1
+          firebase hosting:channel:deploy onesync-smoke-20261219 --expires 24h --project tokuhara-kakeibo-staging --config firebase.json --non-interactive --json > preview-result.json
+      - name: Verify published preview bytes and unchanged live staging
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/onesync-preview"
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import crypto from 'node:crypto';
+          import assert from 'node:assert/strict';
+          const data=JSON.parse(fs.readFileSync('preview-result.json','utf8'));
+          const origins=new Set();
+          function visit(x){
+            if(typeof x==='string'&&/^https:\/\/tokuhara-kakeibo-staging--onesync-smoke-20261219-[a-z0-9-]+\.web\.app\/?$/.test(x))origins.add(new URL(x).origin);
+            else if(x&&typeof x==='object')Object.values(x).forEach(visit);
+          }
+          visit(data);
+          assert.equal(origins.size,1,'Expected one exact preview origin');
+          const [origin]=origins;
+          console.log('PREVIEW_URL='+origin);
+          for(const line of fs.readFileSync('expected.sha256','utf8').trim().split('\n')){
+            const [expected,filename]=line.split('  ');
+            const url=origin+'/'+filename.replace(/^public\//,'');
+            const response=await fetch(url,{signal:AbortSignal.timeout(30000),redirect:'error'});
+            assert.equal(response.status,200,url);
+            assert.equal(crypto.createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex'),expected,url);
+            console.log('PASS: '+filename);
+          }
+          NODE
+          curl --fail --silent --show-error --max-time 30 --max-filesize 5000000 'https://tokuhara-kakeibo-staging.web.app/index.html?onesync-preview-after=20261219' | sha256sum | cut -d' ' -f1 > live-after.sha256
+          cmp live-before.sha256 live-after.sha256
+          echo "PASS: live staging unchanged"
