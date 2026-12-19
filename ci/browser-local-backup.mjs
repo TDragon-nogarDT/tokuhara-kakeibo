@@ -65,8 +65,11 @@ export async function unsealLocalBackup(bytes,key,{expectedHash,expectedId}={}){
 // The user must explicitly select this dedicated folder UNDER their OneDrive sync root.
 // Browser APIs cannot confirm the actual OneDrive account or cloud sync status.
 export const FOLDER_NAME='Tokuhara-Kakeibo-Backup';
-export function localFolderDestination(handle){
- check(handle?.kind==='directory'&&handle.name===FOLDER_NAME,'WRONG_BACKUP_FOLDER');
+export function localFolderDestination(handle,{syntheticOneSync=false}={}){
+ // The Android smoke test uses the already-configured empty test folder.
+ // The normal backup path must still use the dedicated production-name folder.
+ const expected=syntheticOneSync===true?'OneSyncFiles':FOLDER_NAME;
+ check(handle?.kind==='directory'&&handle.name===expected,'WRONG_BACKUP_FOLDER');
  async function permission(){
   check(typeof handle.queryPermission==='function'&&await handle.queryPermission({mode:'readwrite'})==='granted','FOLDER_PERMISSION_REQUIRED');
  }
