@@ -118,3 +118,4 @@ jobs:
           "$CHROME" --version
           node ci/check-browser-mobile-folder-ui.mjs "$RUNNER_TEMP/onedrive-browser/node_modules/playwright-core/index.mjs" "$CHROME"
           node ci/check-month-save-browser.mjs /tmp/kakeibo-staging-test/public "$RUNNER_TEMP/onedrive-browser/node_modules/playwright-core/index.mjs" "$CHROME"
+          node ci/check-expense-layout-browser.mjs /tmp/kakeibo-staging-test/public "$RUNNER_TEMP/onedrive-browser/node_modules/playwright-core/index.mjs" "$CHROME"
