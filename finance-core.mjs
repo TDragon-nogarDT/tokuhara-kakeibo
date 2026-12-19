@@ -369,3 +369,63 @@ export function calculatePersonalSummary({
     regularExpenses,
   };
 }
+
+// Read-only reporting helpers. No change to settlement, ledger or persisted values.
+const reportMonthKey = m => typeof m === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+const reportRows = data => Array.isArray(data?.variableExpenses) && data.variableExpenses.every(r=>r && typeof r.total==='number' && Number.isFinite(r.total)) ? data.variableExpenses : null;
+const reportSum = rows => rows.reduce((n,r)=>n+r.total,0);
+const reportOrdinary = rows => reportSum(rows.filter(r=>!r.special&&!r.isIncome));
+function reportPreviousMonth(month) {
+  const [y,m]=month.split('-').map(Number);
+  return m===1?`${y-1}-12`:`${y}-${String(m-1).padStart(2,'0')}`;
+}
+function reportDays(month) {
+  const [y,m]=month.split('-').map(Number);
+  return new Date(Date.UTC(y,m,0)).getUTCDate();
+}
+function reportDate(date,month) {
+  return typeof date==='string' && date.startsWith(month+'-') && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number(date.slice(8))>=1 && Number(date.slice(8))<=reportDays(month);
+}
+/** Compare completed months, or like-for-like elapsed days for the current month.
+ * Forecast is a simple linear estimate of ordinary variable spending, not advice.
+ * Missing records are not zeros; income and flagged special expenses are excluded.
+ */
+export function buildSharedSpendingInsight({month,today,data,previousData}) {
+  if(!reportMonthKey(month)||typeof today!=='string'||!reportMonthKey(today.slice(0,7))||!reportDate(today,today.slice(0,7)))return null;
+  const currentMonth=today.slice(0,7),rows=reportRows(data);
+  if(!rows||month>currentMonth)return null;
+  const ordinary=reportOrdinary(rows),previousMonth=reportPreviousMonth(month),prior=reportRows(previousData);
+  const current=month===currentMonth,day=Number(today.slice(8)),days=reportDays(month);
+  const comparableDay=current?Math.min(day,reportDays(previousMonth)):null;
+  const validCurrent=rows.every(r=>reportDate(r.date,month)),validPrior=prior?.every(r=>reportDate(r.date,previousMonth));
+  const elapsedRows=current&&validCurrent?rows.filter(r=>Number(r.date.slice(8))<=day):null;
+  const actualToDate=elapsedRows?reportOrdinary(elapsedRows):null;
+  const canCompare=prior!==null&&validCurrent&&validPrior;
+  const comparedCurrent=current&&canCompare?reportOrdinary(rows.filter(r=>Number(r.date.slice(8))<=comparableDay)):ordinary;
+  const comparedPrevious=canCompare?reportOrdinary(current?prior.filter(r=>Number(r.date.slice(8))<=comparableDay):prior):null;
+  return {ordinary,current,day,days,actualToDate,forecast:current&&validCurrent&&actualToDate>=0&&elapsedRows.some(r=>!r.special&&!r.isIncome)?Math.round(actualToDate/day*days):null,
+    comparison:comparedPrevious===null?null:{previousMonth,throughDay:comparableDay,current:comparedCurrent,previous:comparedPrevious,difference:comparedCurrent-comparedPrevious}};
+}
+/** Annual recorded variable expenses and savings settings. Historic savings are
+ * only known when a monthly snapshot exists; live settings are not historical facts.
+ */
+export function buildSharedYearReport({year,currentMonth,records,master}) {
+  const result={months:[],missing:[],variableSum:0,specialSum:0,regularSum:0,savingsSum:0,savingsKnown:0,catTotals:Object.create(null)};
+  if(!/^\d{4}$/.test(year)||!reportMonthKey(currentMonth))return result;
+  for(let i=1;i<=12;i++){
+    const month=year+'-'+String(i).padStart(2,'0');
+    if(month>currentMonth)break;
+    const data=records?.[month],rows=reportRows(data);
+    if(!rows){result.missing.push(month);continue;}
+    const variable=reportSum(rows),special=reportSum(rows.filter(r=>r.special));
+    const savingRows=month===currentMonth?master?.savings:data?._masterSnapshot?.savings;
+    const settingsKnown=Array.isArray(savingRows)&&savingRows.every(r=>r&&typeof r.total==='number'&&Number.isFinite(r.total));
+    const savings=settingsKnown?calculateHouseholdTotals(master||{},data,month===currentMonth)?.savings.total:null;
+    result.months.push({month,variable,special,regular:variable-special,savings});
+    result.variableSum+=variable;result.specialSum+=special;result.regularSum+=variable-special;
+    if(savings!==null&&Number.isFinite(savings)){result.savingsSum+=savings;result.savingsKnown++;}
+    for(const row of rows){const cat=typeof row.category==='string'&&row.category?row.category:'other';result.catTotals[cat]=(result.catTotals[cat]||0)+row.total;}
+  }
+  return result;
+}
