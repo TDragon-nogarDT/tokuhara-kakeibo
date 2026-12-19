@@ -12,12 +12,16 @@ try{
  check(await s.rememberSetup({key,handle:{kind:'directory',name:'Tokuhara-Kakeibo-Backup'},confirmedRecovery:true,remember:true}),'setup');
  s.close();const reopened=await openLocalBackupStore({scope:'staging:fixture'}),setup=await reopened.getSetup();
  check(setup.key.extractable===false,'key storage');
+ const replacement=await createRecoveryMaterial();
+ check(!await s2.rememberSetup({key:replacement.key,handle:{kind:'directory',name:'Tokuhara-Kakeibo-Backup'},confirmedRecovery:true,remember:true}),'no key replacement');
  const snapshot={schemaVersion:1,_version:2,_date:'2026-12-18T03:00:00.000Z','tokuhara-master-v2':'{"fixedExpenses":[],"subscriptions":[],"savings":[]}','tokuhara-month-2026-12-v2':'{"variableExpenses":[]}'};
  const archive=await sealLocalBackup(snapshot,setup.key),restored=await unsealLocalBackup(archive.bytes,key);
  check(JSON.stringify(restored)===JSON.stringify(snapshot),'roundtrip');
  const ticket={id:archive.id,sha256:archive.sha256};
  check(await reopened.record('2026-12-18',ticket),'ticket');
  check(await reopened.finish('2026-12-18',{status:'local-verified',ticket}),'finish');
+ check((await s2.getJob('2026-12-18')).status==='local-verified','durable job status');
+ check(await reopened.getJob('2026-12-19')===null,'no job for next day');
  check(!await reopened.finish('2026-12-18',{status:'review',ticket,phase:'finish'}),'terminal guard');
  check(await other.getSetup()===null,'settings scope');await reopened.clearSetup();check(await reopened.getSetup()===null,'clear');
  document.getElementById('status').textContent='PASS: Chromium IndexedDB atomic claims, nonextractable CryptoKey persistence and encrypted recovery';
