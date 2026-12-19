@@ -21,6 +21,10 @@ try{
  check(await reopened.record('2026-12-18',ticket),'ticket');
  check(await reopened.finish('2026-12-18',{status:'local-verified',ticket}),'finish');
  check((await s2.getJob('2026-12-18')).status==='local-verified','durable job status');
+ check(await s2.getLastVerified()==='2026-12-18','last verified slot');
+ check(await s2.setEnabled(false),'pause');check((await reopened.getSetup()).enabled===false,'pause persists');
+ check(await reopened.setEnabled(true),'resume');check((await s2.getSetup()).enabled===true,'resume persists');
+ check(await other.getLastVerified()===null,'last verified scope isolation');
  check(await reopened.getJob('2026-12-19')===null,'no job for next day');
  check(!await reopened.finish('2026-12-18',{status:'review',ticket,phase:'finish'}),'terminal guard');
  check(await other.getSetup()===null,'settings scope');await reopened.clearSetup();check(await reopened.getSetup()===null,'clear');
