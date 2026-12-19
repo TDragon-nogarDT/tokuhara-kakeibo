@@ -166,3 +166,65 @@ for(const t of ['固定費・サブスク分析','¥1250','¥1100','+¥150','¥1
 assert(vm.runInContext('JSON.stringify(TkFixedCostReport({report:null,loading:false}))',renderCtx).includes('集計できません'));
 assert(html.includes('u.jsx(TkFixedCostReport,{report:fixedReport,loading:reportLoading})'));
 console.log('PASS: recurring-cost report: overrides, historic snapshots, new/ended, missing/zero, invalid data, exact existing total, bundled display');
+
+// Explicit, local-only mortgage and household cash-flow scenarios.
+const {buildLifePlan,buildFixedMortgage}=await load('finance-core.mjs');
+const near=(a,b)=>assert(Math.abs(a-b)<0.001,`${a} != ${b}`);
+const lp={startMonth:'2026-12',years:'1',purchaseMonth:'2027-03',cash:'2000000',income:'400000',living:'200000',rent:'80000',price:'1200000',down:'200000',fees:'100000',ownerCosts:'20000',rate:'0',loanYears:'1',ownerIncomeEnabled:true,ownerIncome:'350000',extra:{enabled:true,amount:10000,startMonth:'2027-01',months:2},reduction:{enabled:true,amount:50000,startMonth:'2027-04',months:2},events:[{id:'a',date:'2027-05-10',amount:100000}]};
+const lpCopy=JSON.stringify(lp),plan=buildLifePlan(lp);
+assert.equal(plan.endMonth,'2027-11');assert.equal(plan.months,12);
+near(plan.monthlyPayment,1000000/12);near(plan.rent.endCash,3220000);near(plan.buy.endCash,2260000);
+near(plan.buy.housing,1470000);near(plan.buy.remainingDebt,250000);near(plan.buy.paidPrincipal,750000);
+near(plan.buy.purchaseCashBefore,2340000);near(plan.buy.purchaseCashAfter,2040000);near(plan.buy.minCash,1980000);
+near(plan.rent.eventTotal,100000);near(plan.buy.eventTotal,100000);
+assert(plan.stress.endCash<plan.buy.endCash);assert(plan.stressMonthlyPayment>plan.monthlyPayment);
+assert.equal(plan.stressRate,1);assert.equal(plan.buy.annual[0].month,'2027-11');
+assert.equal(JSON.stringify(lp),lpCopy);
+const cashBuy=buildLifePlan({...lp,purchaseMonth:'2026-12',down:1200000,cash:1000000,rate:'',loanYears:''});
+assert.equal(cashBuy.principal,0);assert.equal(cashBuy.stress,null);assert.equal(cashBuy.monthlyPayment,0);
+assert.equal(cashBuy.buy.firstDeficit,'2026-12');assert.equal(cashBuy.buy.purchaseCashAfter,-300000);
+const complete=buildLifePlan({...lp,purchaseMonth:'2026-12',years:2,extra:{enabled:false},reduction:{enabled:false},events:[]});
+near(complete.buy.remainingDebt,0);near(complete.buy.paidPrincipal,1000000);
+near(complete.buy.housing,300000+1000000+24*20000);
+const fixedLoan=buildFixedMortgage(30000000,1.5,420);
+near(fixedLoan.monthly,91855.3319113479);near(fixedLoan.totalInterest,8579239.402766097);
+for(const principal of [0,1,1000000,30000000,1000000000])for(const rate of [0,.0001,1.5,5,20])for(const months of [12,120,420,600]){
+ const loan=buildFixedMortgage(principal,rate,months);
+ near(loan.rows.reduce((sum,r)=>sum+r.principal,0),principal);
+ assert.equal(loan.rows.at(-1).balance,0);assert(loan.rows.every(r=>r.payment>=0&&r.principal>=0&&r.interest>=0&&r.balance>=0));
+ near(loan.rows.reduce((sum,r)=>sum+r.payment,0),principal+loan.totalInterest);
+}
+for(const bad of [{cash:''},{fees:''},{down:1200001},{rate:'-1'},{rate:'NaN'},{loanYears:'0'},{years:'0'},{purchaseMonth:'2027-12'},{purchaseMonth:'2026-11'},{ownerIncome:''},{reduction:{enabled:true,amount:350001,startMonth:'2027-04',months:2}},{extra:{enabled:true,amount:1,startMonth:'2028-01',months:1}},{events:[{id:'a',date:'2027-02-29',amount:1}]},{events:[{id:'a',date:'2027-12-01',amount:1}]},{events:[lp.events[0],lp.events[0]]}])assert.throws(()=>buildLifePlan({...lp,...bad}),undefined,JSON.stringify(bad));
+near(buildLifePlan({...lp,ownerIncomeEnabled:false,ownerIncome:''}).buy.endCash,2710000);
+console.log('PASS: life-plan cash-flow scenarios, zero-rate, fixed-rate, cash purchase, delayed purchase, income/childcare/events, payoff, deficit, stress and invalid inputs');
+
+// Actual bundled component, exercise input handlers and stale output clearing.
+let lifeCursor=0;const lifeState=[];
+const lifeA={useState(init){const i=lifeCursor++;if(!(i in lifeState))lifeState[i]=typeof init==='function'?init():init;return[lifeState[i],v=>{lifeState[i]=typeof v==='function'?v(lifeState[i]):v}]}};
+const lifeJsx=(tag,props)=>({tag,props});
+const event={id:'e',name:'試験イベント',targetDate:'2027-04-01',targetAmount:50000};
+const lifeCtx=vm.createContext({A:lifeA,u:{jsx:lifeJsx,jsxs:lifeJsx},h:{},_e:x=>x,se:v=>'¥'+v,jt:()=>'',eN:()=>lp.startMonth,buildLifePlan,events:[event]});
+const lifeStart=html.indexOf('function TkLifePlan('),lifeEnd=html.indexOf('function kde(',lifeStart);
+assert(lifeStart>=0&&lifeEnd>lifeStart);
+vm.runInContext(html.slice(lifeStart,lifeEnd),lifeCtx);
+const lifeFlatten=x=>Array.isArray(x)?x.flatMap(lifeFlatten):x&&typeof x==='object'&&x.tag?[x,...lifeFlatten(x.props.children)]:[];
+const lifeRender=()=>{lifeCursor=0;return lifeFlatten(vm.runInContext('TkLifePlan({events})',lifeCtx))};
+const lifeText=()=>JSON.stringify(lifeRender());
+const clickPlan=()=>lifeRender().find(x=>x.tag==='button'&&x.props.children==='条件を比較する').props.onClick();
+clickPlan();assert(lifeText().includes('年月を指定してください'));
+const setLife=(prefix,value,check=false)=>{
+ const label=lifeRender().find(x=>x.tag==='label'&&typeof x.props.children?.[0]==='string'&&x.props.children[0].startsWith(prefix));
+ const control=check?lifeRender().find(x=>x.tag==='label'&&x.props.children?.[1]===prefix)?.props.children[0]:label?.props.children[1];
+ assert(control?.tag==='input',prefix);
+ control.props.onChange({target:{value,checked:value}});
+};
+for(const [label,value] of [['試算期間','1'],['現在の利用可能現金','2000000'],['月の世帯手取り収入','400000'],['住宅費を除く','200000'],['現在の月額住居費','80000'],['購入予定月','2027-03'],['物件価格','1200000'],['頭金','200000'],['購入時の諸費用','100000'],['購入後の月間維持費','20000'],['借入年利','0'],['借入期間','1']])setLife(label,value);
+setLife('住宅購入後は手取りが変わる（住宅補助の変更等）',true,true);
+setLife('購入後の月の世帯手取り収入','350000');
+setLife('試験イベント 2027-04-01 ¥50000',true,true);
+clickPlan();
+let lifeTree=lifeText();
+for(const value of ['住宅ローンの参考値','賃貸継続','住宅購入','¥83333','¥250000','金利が1ポイント高い場合','¥50000','年ごとの現金残高比較'])assert(lifeTree.includes(value),value);
+setLife('物件価格','1300000');assert(!lifeText().includes('期間終了時の現金残高'));
+assert(html.includes('d==="lifeplan"&&u.jsx(TkLifePlan,{events:propLifeEvents||[]})'));
+console.log('PASS: actual life-plan UI handlers, missing-value error, explicit assumptions, selected life event, calculation, invalidation on edit');

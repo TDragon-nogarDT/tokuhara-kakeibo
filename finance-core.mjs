@@ -515,3 +515,117 @@ export function buildFixedCostReport({master,records,month,currentMonth,selected
   }
   return {current,previous,delta:previous?current.total-previous.total:null,changes};
 }
+
+// Cash-flow scenarios: explicit assumptions only. No ledger, bank, tax, market
+// data, persistence, credit decision, investment return, or home valuation.
+function planMonthIndex(month){
+  if(!reportMonthKey(month))throw Error('年月を指定してください');
+  const [y,m]=month.split('-').map(Number);return y*12+m-1;
+}
+function planMonthAt(i){return String(Math.floor(i/12)).padStart(4,'0')+'-'+String(i%12+1).padStart(2,'0')}
+function planAmount(value,label,max=1e9){
+  if(typeof value==='string'&&!/^\d+$/.test(value.trim()))throw Error(label+'を入力してください（0円も明示入力）');
+  if(typeof value!=='number'&&typeof value!=='string')throw Error(label+'を入力してください');
+  const n=Number(value);
+  if(!Number.isSafeInteger(n)||n<0||n>max)throw Error(label+'の範囲を確認してください');
+  return n;
+}
+function planRate(value){
+  if(typeof value==='string'&&!/^\d+(?:\.\d{1,4})?$/.test(value.trim()))throw Error('年利を入力してください（0%も明示入力）');
+  if(typeof value!=='number'&&typeof value!=='string')throw Error('年利を入力してください');
+  const n=Number(value);
+  if(!Number.isFinite(n)||n<0||n>20)throw Error('年利は0～20%の範囲で入力してください');
+  return n;
+}
+/** Fixed-rate level-payment schedule, no bonus payments. Fractional yen retained
+ * internally; rounded display only. Final period repays the exact balance. */
+export function buildFixedMortgage(principal,annualRate,termMonths){
+  if(!Number.isSafeInteger(principal)||principal<0||principal>1e9||
+    !Number.isFinite(annualRate)||annualRate<0||annualRate>21||
+    !Number.isInteger(termMonths)||termMonths<1||termMonths>600)throw Error('ローン条件が不正です');
+  const rate=annualRate/1200,monthly=principal===0?0:rate===0?principal/termMonths:principal*rate/(-Math.expm1(-termMonths*Math.log1p(rate)));
+  let balance=principal;
+  const rows=[];
+  for(let i=0;i<termMonths;i++){
+    const interest=balance*rate;
+    const paidPrincipal=i===termMonths-1?balance:Math.min(balance,Math.max(0,monthly-interest));
+    balance=Math.max(0,balance-paidPrincipal);
+    rows.push({payment:paidPrincipal+interest,principal:paidPrincipal,interest,balance});
+  }
+  return {monthly,rows,totalInterest:rows.reduce((n,r)=>n+r.interest,0)};
+}
+export function buildLifePlan(input){
+  const start=planMonthIndex(input.startMonth);
+  const years=planAmount(input.years,'試算年数',50);
+  if(years<1)throw Error('試算年数は1～50年です');
+  const count=years*12,limit=start+count;
+  if(limit>=10000*12)throw Error('試算終了年月が範囲外です');
+  const purchase=planMonthIndex(input.purchaseMonth);
+  if(purchase<start||purchase>=limit)throw Error('購入月は試算期間内にしてください');
+  const cash=planAmount(input.cash,'現在の利用可能現金');
+  const income=planAmount(input.income,'月の世帯手取り収入');
+  const ownerIncome=input.ownerIncomeEnabled?planAmount(input.ownerIncome,'購入後の月の世帯手取り収入'):income;
+  const living=planAmount(input.living,'住宅費以外の月間支出');
+  const rent=planAmount(input.rent,'賃貸の月額住居費');
+  const price=planAmount(input.price,'物件価格');
+  if(price===0)throw Error('物件価格を入力してください');
+  const down=planAmount(input.down,'頭金');
+  if(down>price)throw Error('頭金は物件価格以下にしてください');
+  const fees=planAmount(input.fees,'購入時の諸費用');
+  const ownerCosts=planAmount(input.ownerCosts,'購入後の月間維持費');
+  const principal=price-down;
+  const rate=principal===0?0:planRate(input.rate);
+  const loanYears=principal===0?1:planAmount(input.loanYears,'借入年数',50);
+  if(loanYears<1)throw Error('借入年数は1～50年です');
+  const loan=buildFixedMortgage(principal,rate,loanYears*12);
+  const stress=principal?buildFixedMortgage(principal,rate+1,loanYears*12):null;
+  // Independent timing for recurring expenses and temporary income reductions.
+  const timed=(p,label)=>{
+    if(!p?.enabled)return null;
+    const amount=planAmount(p.amount,label),from=planMonthIndex(p.startMonth),months=planAmount(p.months,label+'の期間',600);
+    if(months<1||from<start||from>=limit)throw Error(label+'の開始月・期間を確認してください');
+    return {amount,from,to:from+months};
+  };
+  const extra=timed(input.extra,'生活費増加額'),reduction=timed(input.reduction,'手取り収入減少額');
+  if(reduction&&reduction.amount>Math.min(income,ownerIncome))throw Error('手取り収入減少額は月の手取り以下にしてください');
+  const events=new Map(),ids=new Set();
+  if(!Array.isArray(input.events)||input.events.length>100)throw Error('一時支出は100件以内にしてください');
+  for(const event of input.events){
+    if(typeof event?.id!=='string'||!event.id||ids.has(event.id))throw Error('一時支出が重複しています');
+    ids.add(event.id);
+    const date=event.date,month=typeof date==='string'?date.slice(0,7):'';
+    if(!reportMonthKey(month)||!reportDate(date,month))throw Error('一時支出の日付が不正です');
+    const at=planMonthIndex(month);
+    if(at<start||at>=limit)throw Error('試算期間外の一時支出を選択しています');
+    const value=planAmount(event.amount,'一時支出額');
+    events.set(at,(events.get(at)||0)+value);
+  }
+  const simulate=(buy,schedule)=>{
+    let balance=cash,minCash=cash,firstDeficit=null,housing=0,interest=0,paidPrincipal=0,remainingDebt=0,eventTotal=0;
+    let purchaseCashBefore=null,purchaseCashAfter=null;
+    const annual=[];
+    const observe=(v,at)=>{minCash=Math.min(minCash,v);if(v<-.000001&&firstDeficit===null)firstDeficit=planMonthAt(at)};
+    for(let i=0;i<count;i++){
+      const at=start+i,owned=buy&&at>=purchase,loanRow=owned?schedule.rows[at-purchase]:null;
+      if(buy&&at===purchase){
+        purchaseCashBefore=balance;balance-=down+fees;housing+=down+fees;
+        purchaseCashAfter=balance;remainingDebt=principal;observe(balance,at);
+      }
+      const additional=extra&&at>=extra.from&&at<extra.to?extra.amount:0;
+      const lost=reduction&&at>=reduction.from&&at<reduction.to?reduction.amount:0;
+      const eventCost=events.get(at)||0;
+      const housingMonth=owned?ownerCosts+(loanRow?.payment||0):rent;
+      housing+=housingMonth;interest+=loanRow?.interest||0;paidPrincipal+=loanRow?.principal||0;
+      if(loanRow)remainingDebt=loanRow.balance;
+      eventTotal+=eventCost;
+      balance+=(owned?ownerIncome:income)-lost-living-additional-eventCost-housingMonth;
+      observe(balance,at);
+      if((i+1)%12===0)annual.push({month:planMonthAt(at),cash:balance,debt:remainingDebt,housing});
+    }
+    return {endCash:balance,minCash,firstDeficit,housing,interest,paidPrincipal,remainingDebt,purchaseCashBefore,purchaseCashAfter,eventTotal,annual};
+  };
+  return {months:count,startMonth:input.startMonth,endMonth:planMonthAt(limit-1),purchaseMonth:input.purchaseMonth,principal,
+    monthlyPayment:loan.monthly,monthlyOwnerHousing:loan.monthly+ownerCosts,fullLoanInterest:loan.totalInterest,
+    stressMonthlyPayment:stress?.monthly??null,stressRate:stress?rate+1:null,
+    rent:simulate(false,loan),buy:simulate(true,loan),stress:stress?simulate(true,stress):null};
+}
