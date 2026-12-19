@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>OneDrive 暗号化ファイル検証（合成データ専用）</title>
+<style>
+body{font:16px/1.6 system-ui,sans-serif;margin:auto;padding:24px;max-width:660px;color:#17243a;background:#f7f9fc}
+h1{font-size:24px} section{background:white;border:1px solid #dce3ed;border-radius:12px;padding:18px;margin:16px 0} button,input{font:inherit} button{padding:12px 16px;background:#184b92;color:white;border:0;border-radius:8px;margin:6px 0} button:disabled{opacity:.45} output{display:block;overflow-wrap:anywhere} small{display:block} code{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<h1>OneDrive 暗号化ファイル検証</h1>
+<p>合成データ専用。家計データ、Firebase、Microsoft認証情報にはアクセスしません。タブを閉じると検証用の鍵が失われます。</p>
+<section>
+<h2>1. 暗号化ファイルを作る</h2>
+<button id="prepare">検証ファイルを生成</button>
+<output id="summary" aria-live="polite"></output>
+<button id="download" disabled>端末に保存</button>
+<output id="handoff" aria-live="polite"></output>
+</section>
+<section>
+<h2>2. OneDriveで同期を確認する</h2>
+<p>生成したファイルを端末の OneSyncFiles に置き、OneSync の自動同期を待ちます。OneDrive から同じファイルを別途ダウンロードしてください。このページを閉じないでください。</p>
+</section>
+<section>
+<h2>3. OneDriveから取得したファイルを照合</h2>
+<label for="restore">生成時と同じ名前の .tkb ファイル</label>
+<input id="restore" type="file" accept=".tkb,application/octet-stream" disabled>
+<output id="result" aria-live="polite"></output>
+<small>照合は暗号化ファイルの一致と復号内容を確認します。ファイルの取得元そのものはブラウザでは証明できません。</small>
+</section>
+<script type="module" src="./check-browser-mobile-folder.mjs"></script>
+</body></html>
