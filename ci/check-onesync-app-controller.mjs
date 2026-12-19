@@ -3,9 +3,9 @@ import {createOneSyncController,ONESYNC_FREE_MAX_BYTES} from './onesync-app-cont
 import {createRecoveryMaterial,FOLDER_NAME} from './browser-local-backup.mjs';
 const now0=Date.parse('2026-12-19T03:00:00Z');
 function fixture(){
- let time=now0,scope='staging:fixture',active=true,setup=null,captures=0,opens=0,large=false;
+ let permission='granted',time=now0,scope='staging:fixture',active=true,setup=null,captures=0,opens=0,large=false;
  const files=new Map(),jobs=new Map();
- const handle={kind:'directory',name:FOLDER_NAME,async queryPermission(){return 'granted'},async getFileHandle(name,opts={}){
+ const handle={kind:'directory',name:FOLDER_NAME,async queryPermission(){return permission},async getFileHandle(name,opts={}){
   if(!files.has(name)){if(!opts.create)throw new DOMException('missing','NotFoundError');files.set(name,new Uint8Array())}
   return {async getFile(){const b=files.get(name);return {name,size:b.length,arrayBuffer:async()=>b.slice().buffer}},
     async createWritable(){return {write:async b=>files.set(name,b.slice()),close:async()=>{},abort:async()=>{}}}};
@@ -17,7 +17,7 @@ function fixture(){
   getSetup:async()=>setup,getLastVerified:async()=>[...jobs].reverse().find(([slot,job])=>job.status==='local-verified')?.[0]??null,setEnabled:async enabled=>{if(!setup)return false;setup.enabled=enabled;return true},getJob:async slot=>jobs.get(slot),rememberSetup:async next=>{if(setup)return false;setup={...next,enabled:true};return true},
   claim:async slot=>{if(jobs.has(slot))return false;jobs.set(slot,{status:'claimed',ticket:null});return true},
   record:async(slot,ticket)=>{jobs.get(slot).ticket=ticket;return true},finish:async(slot,result)=>{jobs.set(slot,result);return true},close(){}}}};
- return {deps,handle,files,jobs,snapshot,get captures(){return captures},get opens(){return opens},nextDay(){time+=86400000},setScope(s){scope=s},setActive(s){active=s},large(){large=true}};
+ return {deps,handle,files,jobs,snapshot,get captures(){return captures},get opens(){return opens},setPermission(p){permission=p},nextDay(){time+=86400000},setScope(s){scope=s},setActive(s){active=s},large(){large=true}};
 }
 const f=fixture(),c=createOneSyncController(f.deps);
 assert.equal((await c.runIfDue()).status,'disabled');assert.equal(f.opens,0);
@@ -29,6 +29,8 @@ await assert.rejects(enrollment.confirm({reenteredCode:enrollment.recoveryCode,h
 assert.equal((await enrollment.confirm({reenteredCode:enrollment.recoveryCode,handle:f.handle,explicitOptIn:true})).status,'configured');
 await assert.rejects(other.confirm({reenteredCode:other.recoveryCode,handle:f.handle,explicitOptIn:true}),/SETUP_EXISTS/);
 await assert.rejects(c.beginEnrollment(),/SETUP_EXISTS/);
+f.setPermission('denied');assert.equal((await c.runIfDue({enabled:true})).status,'setup-required');assert.equal(f.captures,0);assert.equal(f.jobs.size,0);assert.equal(f.files.size,0);
+f.setPermission('granted');
 const results=await Promise.all([c.runIfDue({enabled:true}),c.runIfDue({enabled:true})]);
 assert.deepEqual(results.map(r=>r.status).sort(),['local-verified','skipped']);assert.equal(f.captures,1);assert.equal(f.files.size,1);
 assert.equal((await c.status()).jobStatus,'local-verified');assert.equal((await c.status()).cloudSync,'unverified');assert.equal((await c.status()).lastVerifiedSlot,'2026-12-19');

@@ -8,7 +8,7 @@ const require=createRequire(import.meta.url);
 const [driver,chrome]=process.argv.slice(2);
 const {chromium}=driver?await import(pathToFileURL(driver).href):require('playwright');
 const root=new URL('../',import.meta.url);
-const allowed=new Set(['/ci/check-browser-mobile-folder.html','/ci/check-browser-mobile-folder.mjs','/ci/browser-mobile-backup.mjs','/ci/browser-local-backup.mjs','/backup-integrity.mjs','/ci/check-browser-local-store.html','/ci/browser-local-store.mjs','/onesync-crypto.mjs','/onesync-store.mjs']);
+const allowed=new Set(['/ci/check-browser-mobile-folder.html','/ci/check-browser-mobile-folder.mjs','/ci/browser-mobile-backup.mjs','/ci/browser-local-backup.mjs','/backup-integrity.mjs','/ci/check-browser-local-store.html','/ci/browser-local-store.mjs','/onesync-crypto.mjs','/onesync-store.mjs','/onesync-controller.mjs','/ci/check-onesync-persistence.html']);
 const server=createServer(async(req,res)=>{
  if(!allowed.has(req.url)){res.writeHead(404).end();return}
  try{const bytes=await readFile(fileURLToPath(new URL(req.url.slice(1),root)));
@@ -62,4 +62,8 @@ try{
  await storePage.waitForFunction(()=>document.getElementById('status').textContent!=='RUNNING');
  const status=await storePage.locator('#status').textContent();
  assert.match(status,/^PASS:/);console.log(status);
+ const persistencePage=await browser.newPage();
+ await persistencePage.goto('http://127.0.0.1:'+server.address().port+'/ci/check-onesync-persistence.html');
+ await persistencePage.waitForFunction(()=>/^(PASS|FAIL):/.test(document.getElementById('status')?.textContent||''));
+ const persistence=await persistencePage.locator('#status').textContent();assert.match(persistence,/^PASS:/);console.log(persistence);
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
