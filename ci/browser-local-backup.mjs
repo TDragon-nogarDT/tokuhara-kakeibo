@@ -75,17 +75,19 @@ export function localFolderDestination(handle,{syntheticOneSync=false}={}){
  }
  return {
   permission,
-  async createOnly(archive){
-   await permission();
+  async createOnly(archive,{assertSession=()=>{}}={}){
+   await permission();await assertSession();
    check(archive.name===nameFor(archive.id)&&archive.bytes instanceof Uint8Array&&await digest(archive.bytes)===archive.sha256,'INVALID_ENCRYPTED_FILE');
    // Existing random name is rejected. Web File System Access has no true create-exclusive
    // operation: protection is probabilistic across processes, strengthened by exclusive writer where supported.
    try{await handle.getFileHandle(archive.name);throw Error('BACKUP_ALREADY_EXISTS')}
    catch(error){if(error?.name!=='NotFoundError')throw error}
+   await assertSession();
    const file=await handle.getFileHandle(archive.name,{create:true});
    const prior=await file.getFile();check(prior.size===0,'BACKUP_ALREADY_EXISTS');
+   await assertSession();
    const writer=await file.createWritable({keepExistingData:false,mode:'exclusive'});
-   try{await writer.write(archive.bytes);await writer.close()}
+   try{await assertSession();await writer.write(archive.bytes);await assertSession();await writer.close()}
    catch{try{await writer.abort()}catch{}throw Error('LOCAL_WRITE_UNCONFIRMED')}
   },
   async readExact(id){
@@ -113,7 +115,7 @@ export async function runLocalBackup({now=Date.now,store,getSnapshot,destination
   phase='encrypt';const archive=await sealLocalBackup(snapshot,key);await assertSession();
   ticket={id:archive.id,sha256:archive.sha256};phase='record';
   check(await store.record(slot,ticket)===true,'STATE_CONFLICT');
-  phase='write';await assertSession();await destination.createOnly(archive);
+  phase='write';await assertSession();await destination.createOnly(archive,{assertSession});
   phase='verify';const received=await destination.readExact(archive.id);
   const restored=await unsealLocalBackup(received,key,{expectedId:archive.id,expectedHash:archive.sha256});
   check(tkRestoreDeepEqual(snapshot,restored),'BACKUP_VERIFY_MISMATCH');await assertSession();
