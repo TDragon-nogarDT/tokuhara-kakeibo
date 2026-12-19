@@ -138,3 +138,31 @@ assert(vm.runInContext('JSON.stringify(TkSettlementBasis({basis:{valid:false},re
 assert(html.includes('selectedMonthKnown?buildSettlementBasis(propMaster,propMonthData,t,propMonth===eN()):null'));
 assert(html.includes('選択月の読み込み後に精算額・振込指示を表示します。'));
 console.log('PASS: settlement explanation agrees with existing totals, zero advance, overrides, snapshot/live, both payment routes, exclusions, negative/settled/ambiguous and bundled display');
+
+// Recurring-cost analysis uses the same fixed/subscription amounts as household
+// totals, but historical settings are never silently replaced by live settings.
+const {buildFixedCostReport}=await load('finance-core.mjs');
+const fixedMaster={fixedExpenses:[{id:'rent',name:'家賃',total:1000},{id:'new',name:'新設',total:200}],subscriptions:[{id:'sub',name:'契約',total:100}],savings:[{total:9876}]};
+const fixedRecords={'2026-11':{_masterSnapshot:{fixedExpenses:[{id:'rent',name:'家賃',total:900},{id:'ended',name:'終了',total:50}],subscriptions:[{id:'sub',name:'契約',total:100}]},fixedOverrides:{rent:{total:950}}},'2026-12':{fixedOverrides:{rent:{total:1050},sub:{total:0}}}};
+const fixedArgs={master:fixedMaster,records:fixedRecords,month:'2026-12',currentMonth:'2026-12',selectedMonthKnown:true};
+const fixedBefore=JSON.stringify(fixedArgs),fixedReport=buildFixedCostReport(fixedArgs);
+assert.equal(fixedReport.current.total,1250);assert.equal(fixedReport.current.annualized,15000);assert.equal(fixedReport.previous.total,1100);assert.equal(fixedReport.delta,150);
+assert.deepEqual(fixedReport.changes.map(r=>[r.id,r.status,r.delta]),[['new','added',200],['rent','changed',100],['sub','changed',-100],['ended','removed',-50]]);
+const actualFixed=calculateHouseholdTotals(fixedMaster,{...fixedRecords['2026-12'],variableExpenses:[]},true);
+assert.equal(fixedReport.current.total,actualFixed.fixed.total+actualFixed.subs.total);
+assert.equal(buildFixedCostReport({...fixedArgs,selectedMonthKnown:false}),null);
+assert.equal(buildFixedCostReport({...fixedArgs,records:{}}).current.source,'live_unsaved');
+assert.equal(buildFixedCostReport({...fixedArgs,month:'2026-11'}).current.source,'snapshot');
+assert.equal(buildFixedCostReport({...fixedArgs,month:'2026-10'}),null);
+assert.equal(buildFixedCostReport({...fixedArgs,month:'2027-01'}),null);
+assert.equal(buildFixedCostReport({...fixedArgs,records:{'2026-11':{_masterSnapshot:{fixedExpenses:[]}}}}).previous,null);
+assert.equal(buildFixedCostReport({...fixedArgs,master:{fixedExpenses:[],subscriptions:[]}}).current.total,0);
+assert.equal(buildFixedCostReport({...fixedArgs,master:{fixedExpenses:[{id:'a',total:1},{id:'a',total:2}],subscriptions:[]}}),null);
+assert.equal(buildFixedCostReport({...fixedArgs,records:{'2026-12':{fixedOverrides:{rent:{total:'100'}}}}}),null);
+assert.equal(JSON.stringify(fixedArgs),fixedBefore);
+renderCtx.fixedReport=fixedReport;
+const fixedTree=vm.runInContext('JSON.stringify(TkFixedCostReport({report:fixedReport,loading:false}))',renderCtx);
+for(const t of ['固定費・サブスク分析','¥1250','¥1100','+¥150','¥15000','年間換算','実際の引落額ではありません','終了','変更 4件'])assert(fixedTree.includes(t),t);
+assert(vm.runInContext('JSON.stringify(TkFixedCostReport({report:null,loading:false}))',renderCtx).includes('集計できません'));
+assert(html.includes('u.jsx(TkFixedCostReport,{report:fixedReport,loading:reportLoading})'));
+console.log('PASS: recurring-cost report: overrides, historic snapshots, new/ended, missing/zero, invalid data, exact existing total, bundled display');

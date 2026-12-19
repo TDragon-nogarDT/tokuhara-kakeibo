@@ -472,3 +472,46 @@ export function buildSettlementBasis(master, monthData, totals, forceLive=false)
     ambiguousCount:routes.ambiguous.length,unknownSharedCount:routes.unknownShared.length,sharedWithSettledCount:routes.sharedWithSettled.length,
     paidT,paidS,interPerson:totals.interPerson,tocchanClaims,saeClaims};
 }
+
+// Shared recurring cost report: setting amounts (and month-specific overrides),
+// never bank transactions. Historic settings must come from the recorded month.
+export function buildFixedCostReport({master,records,month,currentMonth,selectedMonthKnown=false}) {
+  if(!selectedMonthKnown||!reportMonthKey(month)||!reportMonthKey(currentMonth)||month>currentMonth)return null;
+  const read=m=>{
+    const data=records?.[m],live=m===currentMonth;
+    if(live&&!selectedMonthKnown)return null;
+    const settings=live?master:data?._masterSnapshot;
+    if(!Array.isArray(settings?.fixedExpenses)||!Array.isArray(settings?.subscriptions))return null;
+    const rows=[],ids=new Set();
+    for(const [key,group] of [['fixedExpenses','fixed'],['subscriptions','subscription']]){
+      for(const row of settings[key]){
+        if(!row||!['string','number'].includes(typeof row.id)||!String(row.id).trim()||
+          (typeof row.id==='number'&&!Number.isFinite(row.id)))return null;
+        const id=String(row.id);
+        if(ids.has(id))return null;
+        ids.add(id);
+        const effective=data?.fixedOverrides?.[id]||row;
+        if(!effective||typeof effective.total!=='number'||!Number.isFinite(effective.total))return null;
+        rows.push({id,group,name:typeof row.name==='string'&&row.name?row.name:'名称なし',total:effective.total});
+      }
+    }
+    const fixed=reportSum(rows.filter(r=>r.group==='fixed')),subscriptions=reportSum(rows.filter(r=>r.group==='subscription'));
+    const total=fixed+subscriptions;
+    if(![fixed,subscriptions,total,total*12].every(Number.isFinite))return null;
+    return {month:m,source:live?(data?'live':'live_unsaved'):'snapshot',fixed,subscriptions,total,annualized:total*12,rows};
+  };
+  const current=read(month);
+  if(!current)return null;
+  const previous=read(reportPreviousMonth(month));
+  let changes=null;
+  if(previous){
+    const prior=new Map(previous.rows.map(r=>[r.id,r])),now=new Map(current.rows.map(r=>[r.id,r]));
+    changes=[...new Set([...now.keys(),...prior.keys()])].flatMap(id=>{
+      const a=now.get(id),b=prior.get(id);
+      const delta=(a?.total??0)-(b?.total??0);
+      return !a||!b||delta!==0||a.name!==b.name||a.group!==b.group?
+        [{id,name:(a||b).name,group:(a||b).group,status:!b?'added':!a?'removed':'changed',current:a?.total??null,previous:b?.total??null,delta}]:[];
+    }).sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta));
+  }
+  return {current,previous,delta:previous?current.total-previous.total:null,changes};
+}
