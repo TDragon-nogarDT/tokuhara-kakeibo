@@ -14,7 +14,7 @@ function fixture(){
  'tokuhara-master-v2':JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}),
  'tokuhara-month-2026-12-v2':JSON.stringify({variableExpenses:[{name:large?'x'.repeat(7_600_000):'synthetic-only'}]})});
  const deps={getScope:()=>scope,assertSession:s=>assert.equal(s,scope),isActive:()=>active,now:()=>time,getSnapshot:async()=>{captures++;return snapshot()},openStore:async()=>{opens++;return {
-  getSetup:async()=>setup,getJob:async slot=>jobs.get(slot),rememberSetup:async next=>{if(setup)return false;setup=next;return true},
+  getSetup:async()=>setup,getLastVerified:async()=>[...jobs].reverse().find(([slot,job])=>job.status==='local-verified')?.[0]??null,setEnabled:async enabled=>{if(!setup)return false;setup.enabled=enabled;return true},getJob:async slot=>jobs.get(slot),rememberSetup:async next=>{if(setup)return false;setup={...next,enabled:true};return true},
   claim:async slot=>{if(jobs.has(slot))return false;jobs.set(slot,{status:'claimed',ticket:null});return true},
   record:async(slot,ticket)=>{jobs.get(slot).ticket=ticket;return true},finish:async(slot,result)=>{jobs.set(slot,result);return true},close(){}}}};
  return {deps,handle,files,jobs,snapshot,get captures(){return captures},get opens(){return opens},nextDay(){time+=86400000},setScope(s){scope=s},setActive(s){active=s},large(){large=true}};
@@ -31,7 +31,7 @@ await assert.rejects(other.confirm({reenteredCode:other.recoveryCode,handle:f.ha
 await assert.rejects(c.beginEnrollment(),/SETUP_EXISTS/);
 const results=await Promise.all([c.runIfDue({enabled:true}),c.runIfDue({enabled:true})]);
 assert.deepEqual(results.map(r=>r.status).sort(),['local-verified','skipped']);assert.equal(f.captures,1);assert.equal(f.files.size,1);
-assert.equal((await c.status()).jobStatus,'local-verified');assert.equal((await c.status()).cloudSync,'unverified');
+assert.equal((await c.status()).jobStatus,'local-verified');assert.equal((await c.status()).cloudSync,'unverified');assert.equal((await c.status()).lastVerifiedSlot,'2026-12-19');
 const [name,bytes]=[...f.files][0],file={name,size:bytes.length,arrayBuffer:async()=>bytes.slice().buffer};
 const restored=await c.inspectRestore({file,recoveryCode:enrollment.recoveryCode});
 assert.deepEqual(restored.snapshot,f.snapshot());assert.equal(restored.applied,false);assert.equal(restored.origin,'unverified');
@@ -39,8 +39,9 @@ await assert.rejects(c.inspectRestore({file,recoveryCode:(await createRecoveryMa
 await assert.rejects(c.inspectRestore({file:{...file,name:'tk-kakeibo-00000000-0000-0000-0000-000000000000.tkb'},recoveryCode:enrollment.recoveryCode}),/INVALID_ENCRYPTED_FILE/);
 const reopened=createOneSyncController(f.deps);assert.equal((await reopened.runIfDue({enabled:true})).status,'skipped');
 f.setActive(false);await assert.rejects(c.runIfDue({enabled:true}),/SESSION_OR_VISIBILITY_CHANGED/);f.setActive(true);
-f.setScope('production:other');await assert.rejects(c.runIfDue({enabled:true}),/SESSION_OR_VISIBILITY_CHANGED/);f.setScope('staging:fixture');
-f.nextDay();assert.equal((await reopened.runIfDue({enabled:true})).status,'local-verified');assert.equal(f.files.size,2);
+f.setScope('production:other');await assert.rejects(c.runIfDue({enabled:true}),/SESSION_OR_VISIBILITY_CHANGED/);
+await assert.rejects(createOneSyncController(f.deps).inspectRestore({file,recoveryCode:enrollment.recoveryCode}),/BACKUP_SCOPE_MISMATCH/);f.setScope('staging:fixture');
+f.nextDay();await c.setEnabled(false);assert.equal((await reopened.runIfDue({enabled:true})).status,'disabled');assert.equal(f.files.size,1);await c.setEnabled(true);assert.equal((await reopened.runIfDue({enabled:true})).status,'local-verified');assert.equal(f.files.size,2);
 f.nextDay();f.large();const over=await c.runIfDue({enabled:true});
 assert.equal(ONESYNC_FREE_MAX_BYTES,10_000_000);assert.equal(over.status,'review');assert.equal(over.reason,'free-sync-size-limit');assert.equal(f.files.size,2);
 assert.equal((await c.runIfDue({enabled:true})).status,'skipped');
