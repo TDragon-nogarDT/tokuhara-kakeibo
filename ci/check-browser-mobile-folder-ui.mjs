@@ -1,0 +1,38 @@
+// Local-only browser test. No real account, network or production deployment.
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url);
+const {chromium}=require('playwright');
+const root=new URL('../',import.meta.url);
+const allowed=new Set(['/ci/check-browser-mobile-folder.html','/ci/check-browser-mobile-folder.mjs','/ci/browser-mobile-backup.mjs','/ci/browser-local-backup.mjs','/backup-integrity.mjs']);
+const server=createServer(async(req,res)=>{
+ if(!allowed.has(req.url)){res.writeHead(404).end();return}
+ try{const bytes=await readFile(fileURLToPath(new URL(req.url.slice(1),root)));
+ res.writeHead(200,{'Content-Type':req.url.endsWith('.html')?'text/html; charset=utf-8':'text/javascript; charset=utf-8'}).end(bytes)}
+ catch{res.writeHead(500).end()}
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+let browser;
+try{
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
+ const page=await browser.newPage({acceptDownloads:true,viewport:{width:412,height:915},isMobile:true,hasTouch:true});
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('http://127.0.0.1:'+server.address().port+'/ci/check-browser-mobile-folder.html');
+ await page.locator('#prepare').click();
+ await page.waitForFunction(()=>!document.getElementById('download').disabled);
+ const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#download').click()]);
+ const name=download.suggestedFilename(),file=await download.path(),bytes=await readFile(file);
+ assert.match(name,/^tk-kakeibo-[0-9a-f-]{36}\.tkb$/);
+ assert(!bytes.includes('synthetic-only'));
+ assert.match(await page.locator('#handoff').textContent(),/未確認/);
+ await page.locator('#restore').setInputFiles({name,mimeType:'application/octet-stream',buffer:bytes});
+ await page.waitForFunction(()=>document.getElementById('result').textContent.startsWith('合格'));
+ const corrupt=Buffer.from(bytes);corrupt[10]^=1;
+ await page.locator('#restore').setInputFiles({name,mimeType:'application/octet-stream',buffer:corrupt});
+ await page.waitForFunction(()=>document.getElementById('result').textContent.startsWith('不合格'));
+ assert.deepEqual(errors,[]);
+ console.log('PASS: local Chromium synthetic UI, download, matching file verification, tamper rejection');
+}finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
