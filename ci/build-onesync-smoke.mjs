@@ -12,7 +12,7 @@ assert(!fs.existsSync(out),'Output must not exist');
 const mapping={
  'index.html':'ci/check-browser-mobile-folder.html',
  'ci/check-browser-mobile-folder.mjs':'ci/check-browser-mobile-folder.mjs',
- 'ci/browser-local-backup.mjs':'ci/browser-local-backup.mjs',
+ 'ci/browser-local-backup.mjs':'onesync-crypto.mjs',
  'ci/browser-mobile-backup.mjs':'ci/browser-mobile-backup.mjs',
  'backup-integrity.mjs':'backup-integrity.mjs'
 };
@@ -23,6 +23,7 @@ for(const [name,source] of Object.entries(mapping)){
  let contents=fs.readFileSync(sourcePath,'utf8');
  assert(!contents.includes('\r'),'LF required');
  assert(!/firebaseio\.com|firebaseapp\.com|firebasedatabase\.app|graph\.microsoft\.com|workers\.dev|AIza[\w-]{35}/i.test(contents),'Live service reference');
+ if(name==='ci/browser-local-backup.mjs')contents=contents.replace("from './backup-integrity.mjs'","from '../backup-integrity.mjs'");
  if(name==='index.html'){
   const anchor='src="./check-browser-mobile-folder.mjs"';
   assert(contents.split(anchor).length===2,'Review script path');
