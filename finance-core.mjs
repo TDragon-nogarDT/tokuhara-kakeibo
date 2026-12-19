@@ -214,6 +214,24 @@ export function makeSavingsPaymentPredicate(savings = []) {
   return (expense = {}) => savingsMethods.has(expense.method);
 }
 
+// Separate payment routes once, using the existing settlement rules.
+function settlementRows(variableExpenses, savings, detail=false) {
+  const isSavingsPayment=makeSavingsPaymentPredicate(savings);
+  const nonSavings=variableExpenses.filter(item=>!isSavingsPayment(item));
+  const paidByTocchan=item=>item.method?.includes("とっくん")&&!item.method?.includes("家族");
+  const paidBySae=item=>item.method?.includes("さえさん")&&!item.method?.includes("家族");
+  return {
+    shared:nonSavings.filter(item=>!isPersonalPayment(item)),
+    tocchanClaims:nonSavings.filter(item=>!item.settled&&paidByTocchan(item)),
+    saeClaims:nonSavings.filter(item=>!item.settled&&paidBySae(item)),
+    ...(detail?{settledPersonal:nonSavings.filter(item=>item.settled&&isPersonalPayment(item)),
+    savingsPaid:variableExpenses.filter(isSavingsPayment),
+    ambiguous:nonSavings.filter(item=>paidByTocchan(item)&&paidBySae(item)),
+    unknownShared:nonSavings.filter(item=>!isPersonalPayment(item)&&!/^(共同|家族)(クレカ|口座)/.test(item.method||"")),
+    sharedWithSettled:nonSavings.filter(item=>!isPersonalPayment(item)&&item.settled)}:{})
+  };
+}
+
 /**
  * 共同口座精算・個人間立替精算を含む月次集計。
  * v0011 の Dl(master, monthData, forceLive) と同じ計算順序を維持する。
@@ -238,13 +256,9 @@ export function calculateHouseholdTotals(master, monthData, forceLive = false) {
   );
 
   const variableExpenses = monthData.variableExpenses || [];
-  const isSavingsPayment = makeSavingsPaymentPredicate(savings);
-
-  // 貯蓄口座払いは精算対象外。ただし variable / expense / grand の実績集計には含む。
-  const nonSavingsVariable = variableExpenses.filter((item) => !isSavingsPayment(item));
-
-  // 個人払いは共同口座精算から除外し、interPersonでのみ精算する。
-  const sharedSettlementVariable = nonSavingsVariable.filter((item) => !isPersonalPayment(item));
+  // 貯蓄口座払いと個人払いは共同口座精算から除外（従来と同じ分類）。
+  const routes = settlementRows(variableExpenses, savings);
+  const sharedSettlementVariable = routes.shared;
 
   const variable = sumAmounts(variableExpenses);
   const sharedVariable = sumAmounts(sharedSettlementVariable);
@@ -278,13 +292,8 @@ export function calculateHouseholdTotals(master, monthData, forceLive = false) {
     catTotals[category].sae += item.sae || 0;
   });
 
-  const tocchanPaidForSae = nonSavingsVariable
-    .filter((item) => !item.settled && item.method?.includes("とっくん") && !item.method?.includes("家族"))
-    .reduce((sum, item) => sum + (item.sae || 0), 0);
-
-  const saePaidForTocchan = nonSavingsVariable
-    .filter((item) => !item.settled && item.method?.includes("さえさん") && !item.method?.includes("家族"))
-    .reduce((sum, item) => sum + (item.tocchan || 0), 0);
+  const tocchanPaidForSae = routes.tocchanClaims.reduce((sum, item) => sum + (item.sae || 0), 0);
+  const saePaidForTocchan = routes.saeClaims.reduce((sum, item) => sum + (item.tocchan || 0), 0);
 
   const interPerson = tocchanPaidForSae - saePaidForTocchan;
 
@@ -368,4 +377,312 @@ export function calculatePersonalSummary({
     specialTotal,
     regularExpenses,
   };
+}
+
+// Read-only reporting helpers. No change to settlement, ledger or persisted values.
+const reportMonthKey = m => typeof m === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+const reportRows = data => Array.isArray(data?.variableExpenses) && data.variableExpenses.every(r=>r && typeof r.total==='number' && Number.isFinite(r.total)) ? data.variableExpenses : null;
+const reportSum = rows => rows.reduce((n,r)=>n+r.total,0);
+const reportOrdinary = rows => reportSum(rows.filter(r=>!r.special&&!r.isIncome));
+function reportPreviousMonth(month) {
+  const [y,m]=month.split('-').map(Number);
+  return m===1?`${y-1}-12`:`${y}-${String(m-1).padStart(2,'0')}`;
+}
+function reportDays(month) {
+  const [y,m]=month.split('-').map(Number);
+  return new Date(Date.UTC(y,m,0)).getUTCDate();
+}
+function reportDate(date,month) {
+  return typeof date==='string' && date.startsWith(month+'-') && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number(date.slice(8))>=1 && Number(date.slice(8))<=reportDays(month);
+}
+/** Compare completed months, or like-for-like elapsed days for the current month.
+ * Forecast is a simple linear estimate of ordinary variable spending, not advice.
+ * Missing records are not zeros; income and flagged special expenses are excluded.
+ */
+export function buildSharedSpendingInsight({month,today,data,previousData}) {
+  if(!reportMonthKey(month)||typeof today!=='string'||!reportMonthKey(today.slice(0,7))||!reportDate(today,today.slice(0,7)))return null;
+  const currentMonth=today.slice(0,7),rows=reportRows(data);
+  if(!rows||month>currentMonth)return null;
+  const ordinary=reportOrdinary(rows),previousMonth=reportPreviousMonth(month),prior=reportRows(previousData);
+  const current=month===currentMonth,day=Number(today.slice(8)),days=reportDays(month);
+  const comparableDay=current?Math.min(day,reportDays(previousMonth)):null;
+  const validCurrent=rows.every(r=>reportDate(r.date,month)),validPrior=prior?.every(r=>reportDate(r.date,previousMonth));
+  const elapsedRows=current&&validCurrent?rows.filter(r=>Number(r.date.slice(8))<=day):null;
+  const actualToDate=elapsedRows?reportOrdinary(elapsedRows):null;
+  const canCompare=prior!==null&&validCurrent&&validPrior;
+  const comparedCurrent=current&&canCompare?reportOrdinary(rows.filter(r=>Number(r.date.slice(8))<=comparableDay)):ordinary;
+  const comparedPrevious=canCompare?reportOrdinary(current?prior.filter(r=>Number(r.date.slice(8))<=comparableDay):prior):null;
+  return {ordinary,current,day,days,actualToDate,forecast:current&&validCurrent&&actualToDate>=0&&elapsedRows.some(r=>!r.special&&!r.isIncome)?Math.round(actualToDate/day*days):null,
+    comparison:comparedPrevious===null?null:{previousMonth,throughDay:comparableDay,current:comparedCurrent,previous:comparedPrevious,difference:comparedCurrent-comparedPrevious}};
+}
+/** Annual recorded variable expenses and savings settings. Historic savings are
+ * only known when a monthly snapshot exists; live settings are not historical facts.
+ */
+export function buildSharedYearReport({year,currentMonth,records,master}) {
+  const result={months:[],missing:[],variableSum:0,specialSum:0,regularSum:0,savingsSum:0,savingsKnown:0,catTotals:Object.create(null)};
+  if(!/^\d{4}$/.test(year)||!reportMonthKey(currentMonth))return result;
+  for(let i=1;i<=12;i++){
+    const month=year+'-'+String(i).padStart(2,'0');
+    if(month>currentMonth)break;
+    const data=records?.[month],rows=reportRows(data);
+    if(!rows){result.missing.push(month);continue;}
+    const variable=reportSum(rows),special=reportSum(rows.filter(r=>r.special));
+    const savingRows=month===currentMonth?master?.savings:data?._masterSnapshot?.savings;
+    const settingsKnown=Array.isArray(savingRows)&&savingRows.every(r=>r&&typeof r.total==='number'&&Number.isFinite(r.total));
+    const savings=settingsKnown?calculateHouseholdTotals(master||{},data,month===currentMonth)?.savings.total:null;
+    result.months.push({month,variable,special,regular:variable-special,savings});
+    result.variableSum+=variable;result.specialSum+=special;result.regularSum+=variable-special;
+    if(savings!==null&&Number.isFinite(savings)){result.savingsSum+=savings;result.savingsKnown++;}
+    for(const row of rows){const cat=typeof row.category==='string'&&row.category?row.category:'other';result.catTotals[cat]=(result.catTotals[cat]||0)+row.total;}
+  }
+  return result;
+}
+
+// Read-only settlement explanation. Derive from the same routes and existing totals,
+// then verify the displayed equations rather than independently rounding amounts.
+export function buildSettlementBasis(master, monthData, totals, forceLive=false) {
+  if(!master||!monthData||!totals||!Array.isArray(monthData.variableExpenses))return null;
+  const snapshot=forceLive?null:monthData._masterSnapshot;
+  const savings=snapshot?.savings||master.savings||[];
+  const rows=monthData.variableExpenses;
+  const finite=n=>typeof n==='number'&&Number.isFinite(n);
+  const hasShares=r=>r&&finite(r.tocchan)&&finite(r.sae);
+  if(!Array.isArray(savings)||!savings.every(r=>r&&typeof r==="object")||!rows.every(r=>hasShares(r)&&(r.method==null||typeof r.method==='string'))||
+     ![totals.fixed,totals.subs,totals.savings,totals.grand].every(hasShares)||
+     ![totals.advance,totals.tocchanBalance,totals.saeBalance,totals.tocchanPaidForSae,totals.saePaidForTocchan,totals.interPerson].every(finite))return {valid:false};
+  const routes=settlementRows(rows,savings,true);
+  const shared=sumAmounts(routes.shared);
+  const close=(a,b)=>finite(a)&&finite(b)&&Math.abs(a-b)<1e-7;
+  const people=['tocchan','sae'].map(person=>{
+    const fixed=totals.fixed[person],subs=totals.subs[person],variable=shared[person],saving=totals.savings[person];
+    const required=saving+(fixed+subs+variable),balance=required-totals.advance;
+    return {person,fixed,subs,variable,saving,required,advance:totals.advance,balance,totalBurden:totals.grand[person]};
+  });
+  const claim=(r,side)=>({id:r.id??null,date:typeof r.date==='string'?r.date:'',name:typeof r.name==='string'&&r.name?r.name:'名称なし',amount:r[side]});
+  const tocchanClaims=routes.tocchanClaims.map(r=>claim(r,'sae'));
+  const saeClaims=routes.saeClaims.map(r=>claim(r,'tocchan'));
+  const paidT=tocchanClaims.reduce((n,r)=>n+r.amount,0),paidS=saeClaims.reduce((n,r)=>n+r.amount,0);
+  const valid=people.every(p=>close(p.balance,totals[p.person+'Balance']))&&close(paidT,totals.tocchanPaidForSae)&&
+    close(paidS,totals.saePaidForTocchan)&&close(paidT-paidS,totals.interPerson);
+  if(!valid)return {valid:false};
+  return {valid:true,people,source:forceLive?'live':snapshot?'snapshot':'fallback',
+    snapshotIncomplete:!!snapshot&&(!Array.isArray(snapshot.fixedExpenses)||!Array.isArray(snapshot.subscriptions)||!Array.isArray(snapshot.savings)||snapshot.advanceTransfer==null),
+    sharedCount:routes.shared.length,savingsPaidCount:routes.savingsPaid.length,settledPersonalCount:routes.settledPersonal.length,
+    ambiguousCount:routes.ambiguous.length,unknownSharedCount:routes.unknownShared.length,sharedWithSettledCount:routes.sharedWithSettled.length,
+    paidT,paidS,interPerson:totals.interPerson,tocchanClaims,saeClaims};
+}
+
+// Shared recurring cost report: setting amounts (and month-specific overrides),
+// never bank transactions. Historic settings must come from the recorded month.
+export function buildFixedCostReport({master,records,month,currentMonth,selectedMonthKnown=false}) {
+  if(!selectedMonthKnown||!reportMonthKey(month)||!reportMonthKey(currentMonth)||month>currentMonth)return null;
+  const read=m=>{
+    const data=records?.[m],live=m===currentMonth;
+    if(live&&!selectedMonthKnown)return null;
+    const settings=live?master:data?._masterSnapshot;
+    if(!Array.isArray(settings?.fixedExpenses)||!Array.isArray(settings?.subscriptions))return null;
+    const rows=[],ids=new Set();
+    for(const [key,group] of [['fixedExpenses','fixed'],['subscriptions','subscription']]){
+      for(const row of settings[key]){
+        if(!row||!['string','number'].includes(typeof row.id)||!String(row.id).trim()||
+          (typeof row.id==='number'&&!Number.isFinite(row.id)))return null;
+        const id=String(row.id);
+        if(ids.has(id))return null;
+        ids.add(id);
+        const effective=data?.fixedOverrides?.[id]||row;
+        if(!effective||typeof effective.total!=='number'||!Number.isFinite(effective.total))return null;
+        rows.push({id,group,name:typeof row.name==='string'&&row.name?row.name:'名称なし',total:effective.total});
+      }
+    }
+    const fixed=reportSum(rows.filter(r=>r.group==='fixed')),subscriptions=reportSum(rows.filter(r=>r.group==='subscription'));
+    const total=fixed+subscriptions;
+    if(![fixed,subscriptions,total,total*12].every(Number.isFinite))return null;
+    return {month:m,source:live?(data?'live':'live_unsaved'):'snapshot',fixed,subscriptions,total,annualized:total*12,rows};
+  };
+  const current=read(month);
+  if(!current)return null;
+  const previous=read(reportPreviousMonth(month));
+  let changes=null;
+  if(previous){
+    const prior=new Map(previous.rows.map(r=>[r.id,r])),now=new Map(current.rows.map(r=>[r.id,r]));
+    changes=[...new Set([...now.keys(),...prior.keys()])].flatMap(id=>{
+      const a=now.get(id),b=prior.get(id);
+      const delta=(a?.total??0)-(b?.total??0);
+      return !a||!b||delta!==0||a.name!==b.name||a.group!==b.group?
+        [{id,name:(a||b).name,group:(a||b).group,status:!b?'added':!a?'removed':'changed',current:a?.total??null,previous:b?.total??null,delta}]:[];
+    }).sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta));
+  }
+  return {current,previous,delta:previous?current.total-previous.total:null,changes};
+}
+
+// Cash-flow scenarios: explicit assumptions only. No ledger, bank, tax, market
+// data, persistence, credit decision, investment return, or home valuation.
+function planMonthIndex(month){
+  if(!reportMonthKey(month))throw Error('年月を指定してください');
+  const [y,m]=month.split('-').map(Number);return y*12+m-1;
+}
+function planMonthAt(i){return String(Math.floor(i/12)).padStart(4,'0')+'-'+String(i%12+1).padStart(2,'0')}
+function planAmount(value,label,max=1e9){
+  if(typeof value==='string'&&!/^\d+$/.test(value.trim()))throw Error(label+'を入力してください（0円も明示入力）');
+  if(typeof value!=='number'&&typeof value!=='string')throw Error(label+'を入力してください');
+  const n=Number(value);
+  if(!Number.isSafeInteger(n)||n<0||n>max)throw Error(label+'の範囲を確認してください');
+  return n;
+}
+function planRate(value){
+  if(typeof value==='string'&&!/^\d+(?:\.\d{1,4})?$/.test(value.trim()))throw Error('年利を入力してください（0%も明示入力）');
+  if(typeof value!=='number'&&typeof value!=='string')throw Error('年利を入力してください');
+  const n=Number(value);
+  if(!Number.isFinite(n)||n<0||n>20)throw Error('年利は0～20%の範囲で入力してください');
+  return n;
+}
+/** Fixed-rate level-payment schedule, no bonus payments. Fractional yen retained
+ * internally; rounded display only. Final period repays the exact balance. */
+export function buildFixedMortgage(principal,annualRate,termMonths){
+  if(!Number.isSafeInteger(principal)||principal<0||principal>1e9||
+    !Number.isFinite(annualRate)||annualRate<0||annualRate>21||
+    !Number.isInteger(termMonths)||termMonths<1||termMonths>600)throw Error('ローン条件が不正です');
+  const rate=annualRate/1200,monthly=principal===0?0:rate===0?principal/termMonths:principal*rate/(-Math.expm1(-termMonths*Math.log1p(rate)));
+  let balance=principal;
+  const rows=[];
+  for(let i=0;i<termMonths;i++){
+    const interest=balance*rate;
+    const paidPrincipal=i===termMonths-1?balance:Math.min(balance,Math.max(0,monthly-interest));
+    balance=Math.max(0,balance-paidPrincipal);
+    rows.push({payment:paidPrincipal+interest,principal:paidPrincipal,interest,balance});
+  }
+  return {monthly,rows,totalInterest:rows.reduce((n,r)=>n+r.interest,0)};
+}
+export function buildLifePlan(input){
+  const start=planMonthIndex(input.startMonth);
+  const years=planAmount(input.years,'試算年数',50);
+  if(years<1)throw Error('試算年数は1～50年です');
+  const count=years*12,limit=start+count;
+  if(limit>=10000*12)throw Error('試算終了年月が範囲外です');
+  const purchase=planMonthIndex(input.purchaseMonth);
+  if(purchase<start||purchase>=limit)throw Error('購入月は試算期間内にしてください');
+  const cash=planAmount(input.cash,'現在の利用可能現金');
+  const income=planAmount(input.income,'月の世帯手取り収入');
+  const ownerIncome=input.ownerIncomeEnabled?planAmount(input.ownerIncome,'購入後の月の世帯手取り収入'):income;
+  const living=planAmount(input.living,'住宅費以外の月間支出');
+  const rent=planAmount(input.rent,'賃貸の月額住居費');
+  const price=planAmount(input.price,'物件価格');
+  if(price===0)throw Error('物件価格を入力してください');
+  const down=planAmount(input.down,'頭金');
+  if(down>price)throw Error('頭金は物件価格以下にしてください');
+  const fees=planAmount(input.fees,'購入時の諸費用');
+  const ownerCosts=planAmount(input.ownerCosts,'購入後の月間維持費');
+  const principal=price-down;
+  const rate=principal===0?0:planRate(input.rate);
+  const loanYears=principal===0?1:planAmount(input.loanYears,'借入年数',50);
+  if(loanYears<1)throw Error('借入年数は1～50年です');
+  const loan=buildFixedMortgage(principal,rate,loanYears*12);
+  const stress=principal?buildFixedMortgage(principal,rate+1,loanYears*12):null;
+  // Independent timing for recurring expenses and temporary income reductions.
+  const timed=(p,label)=>{
+    if(!p?.enabled)return null;
+    const amount=planAmount(p.amount,label),from=planMonthIndex(p.startMonth),months=planAmount(p.months,label+'の期間',600);
+    if(months<1||from<start||from>=limit)throw Error(label+'の開始月・期間を確認してください');
+    return {amount,from,to:from+months};
+  };
+  const extra=timed(input.extra,'生活費増加額'),reduction=timed(input.reduction,'手取り収入減少額');
+  if(reduction&&reduction.amount>Math.min(income,ownerIncome))throw Error('手取り収入減少額は月の手取り以下にしてください');
+  const events=new Map(),ids=new Set();
+  if(!Array.isArray(input.events)||input.events.length>100)throw Error('一時支出は100件以内にしてください');
+  for(const event of input.events){
+    if(typeof event?.id!=='string'||!event.id||ids.has(event.id))throw Error('一時支出が重複しています');
+    ids.add(event.id);
+    const date=event.date,month=typeof date==='string'?date.slice(0,7):'';
+    if(!reportMonthKey(month)||!reportDate(date,month))throw Error('一時支出の日付が不正です');
+    const at=planMonthIndex(month);
+    if(at<start||at>=limit)throw Error('試算期間外の一時支出を選択しています');
+    const value=planAmount(event.amount,'一時支出額');
+    events.set(at,(events.get(at)||0)+value);
+  }
+  const simulate=(buy,schedule)=>{
+    let balance=cash,minCash=cash,firstDeficit=null,housing=0,interest=0,paidPrincipal=0,remainingDebt=0,eventTotal=0;
+    let purchaseCashBefore=null,purchaseCashAfter=null;
+    const annual=[];
+    const observe=(v,at)=>{minCash=Math.min(minCash,v);if(v<-.000001&&firstDeficit===null)firstDeficit=planMonthAt(at)};
+    for(let i=0;i<count;i++){
+      const at=start+i,owned=buy&&at>=purchase,loanRow=owned?schedule.rows[at-purchase]:null;
+      if(buy&&at===purchase){
+        purchaseCashBefore=balance;balance-=down+fees;housing+=down+fees;
+        purchaseCashAfter=balance;remainingDebt=principal;observe(balance,at);
+      }
+      const additional=extra&&at>=extra.from&&at<extra.to?extra.amount:0;
+      const lost=reduction&&at>=reduction.from&&at<reduction.to?reduction.amount:0;
+      const eventCost=events.get(at)||0;
+      const housingMonth=owned?ownerCosts+(loanRow?.payment||0):rent;
+      housing+=housingMonth;interest+=loanRow?.interest||0;paidPrincipal+=loanRow?.principal||0;
+      if(loanRow)remainingDebt=loanRow.balance;
+      eventTotal+=eventCost;
+      balance+=(owned?ownerIncome:income)-lost-living-additional-eventCost-housingMonth;
+      observe(balance,at);
+      if((i+1)%12===0)annual.push({month:planMonthAt(at),cash:balance,debt:remainingDebt,housing});
+    }
+    return {endCash:balance,minCash,firstDeficit,housing,interest,paidPrincipal,remainingDebt,purchaseCashBefore,purchaseCashAfter,eventTotal,annual};
+  };
+  return {months:count,startMonth:input.startMonth,endMonth:planMonthAt(limit-1),purchaseMonth:input.purchaseMonth,principal,
+    monthlyPayment:loan.monthly,monthlyOwnerHousing:loan.monthly+ownerCosts,fullLoanInterest:loan.totalInterest,
+    stressMonthlyPayment:stress?.monthly??null,stressRate:stress?rate+1:null,
+    rent:simulate(false,loan),buy:simulate(true,loan),stress:stress?simulate(true,stress):null};
+}
+
+// Income reconciliation: paired gross/net values only. Legacy zero is both a
+// default and a possible actual amount, so never assume zero is a confirmed payment.
+export function describeIncomePair(grossValue,netValue){
+  const value=v=>{
+    if(v===null||v===undefined||v==='')return null;
+    if(typeof v!=='number'&&(typeof v!=='string'||!/^\d+$/.test(v.trim())))return NaN;
+    const n=Number(v);return Number.isSafeInteger(n)&&n>=0&&n<=1e9?n:NaN;
+  };
+  const gross=value(grossValue),net=value(netValue);
+  const status=Number.isNaN(gross)||Number.isNaN(net)?'inconsistent':
+    !(gross>0)&&!(net>0)?'zero_or_unknown':
+    !(gross>0)?'gross_missing':!(net>0)?'net_missing':
+    net>gross?'inconsistent':'paired';
+  return {status,gross:Number.isFinite(gross)?gross:null,net:Number.isFinite(net)?net:null,
+    difference:status==='paired'?gross-net:null};
+}
+function summarizeIncomePairs(rows){
+  const paired=rows.filter(r=>r.status==='paired');
+  const gross=paired.reduce((n,r)=>n+r.gross,0),net=paired.reduce((n,r)=>n+r.net,0);
+  const counts={paired:0,gross_missing:0,net_missing:0,inconsistent:0,zero_or_unknown:0,missing_record:0,future:0};
+  for(const row of rows)counts[row.status]++;
+  return {counts,eligible:rows.length-counts.future,gross:paired.length?gross:null,net:paired.length?net:null,
+    difference:paired.length?gross-net:null,rate:paired.length?(gross-net)/gross*100:null};
+}
+/** Input array: [person0, person1] for January through following January.
+ * Salaries belong to the previous payment month; bonuses to the same month.
+ * Future payment months are excluded from the new comparison, not from legacy
+ * totals. No inferred tax rates, taxable income, or withholding obligations. */
+export function buildIncomeDeductionReport({year,currentMonth,records}){
+  if(!Number.isInteger(year)||year<1900||year>9998||!reportMonthKey(currentMonth)||!Array.isArray(records)||records.length!==26)throw Error('給与・賞与の集計条件が不正です');
+  const people=['tocchan','sae'].map((person,p)=>{
+    const rows=[];
+    for(let m=1;m<=12;m++){
+      const payMonth=String(year)+'-'+String(m).padStart(2,'0');
+      for(const [kind,i,g,n] of [['salary',m,'grossIncome','income'],['bonus',m-1,'grossBonus','bonus']]){
+        const record=records[i*2+p];
+        const sourceMonth=kind==='salary'?(m===12?String(year+1)+'-01':String(year)+'-'+String(m+1).padStart(2,'0')):payMonth;
+        const pair=payMonth>currentMonth?{status:'future',gross:null,net:null,difference:null}:record==null?{status:'missing_record',gross:null,net:null,difference:null}:describeIncomePair(record[g],record[n]);
+        rows.push({kind,payMonth,sourceMonth,...pair});
+      }
+    }
+    return {person,rows,salary:summarizeIncomePairs(rows.filter(r=>r.kind==='salary')),bonus:summarizeIncomePairs(rows.filter(r=>r.kind==='bonus')),total:summarizeIncomePairs(rows)};
+  });
+  return {year,currentMonth,people,household:summarizeIncomePairs(people.flatMap(p=>p.rows))};
+}
+/** Compare user-entered actual payroll-line amounts for exactly the paired
+ * payment records. The residual is a reconciliation difference, not tax. */
+export function reconcileIncomeDeductions(summary,input){
+  if(!summary||summary.difference===null||!Number.isSafeInteger(summary.difference)||summary.difference<0||!summary.counts?.paired)throw Error('額面・手取りの比較対象がありません');
+  const amounts={};
+  for(const [key,label] of [['incomeTax','所得税'],['residentTax','住民税'],['social','社会保険料等'],['other','その他控除'],['adjustments','控除以外の手取り増加']]){
+    amounts[key]=planAmount(input?.[key],label,1e9);
+  }
+  const listed=amounts.incomeTax+amounts.residentTax+amounts.social+amounts.other-amounts.adjustments;
+  return {difference:summary.difference,listed,residual:summary.difference-listed,amounts};
 }

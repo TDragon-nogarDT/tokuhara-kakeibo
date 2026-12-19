@@ -1,0 +1,57 @@
+// Browser IndexedDB state for local backup, separate from the application's financial data.
+// Scope must be supplied by trusted current Firebase UID + environment. Never share between accounts.
+const check=(ok,code)=>{if(!ok)throw Error(code)};
+const safeScope=s=>typeof s==='string'&&/^(staging|production):[A-Za-z0-9_-]{1,128}$/.test(s);
+const ticketOk=t=>t&&/^[0-9a-f-]{36}$/.test(t.id)&&/^[0-9a-f]{64}$/.test(t.sha256);
+const equalTicket=(a,b)=>a?.id===b?.id&&a?.sha256===b?.sha256;
+const slotOk=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s);
+export async function openLocalBackupStore({scope,indexedDB=globalThis.indexedDB}){
+ check(safeScope(scope)&&indexedDB,'LOCAL_STATE_UNAVAILABLE');
+ const db=await new Promise((resolve,reject)=>{
+  const r=indexedDB.open('tk-local-backup-v1',1);
+  r.onupgradeneeded=()=>{r.result.createObjectStore('jobs');r.result.createObjectStore('settings')};
+  r.onsuccess=()=>resolve(r.result);r.onerror=r.onblocked=()=>reject(Error('LOCAL_STATE_UNAVAILABLE'));
+ });
+ db.onversionchange=()=>db.close();
+ function operate(name,mode,operation){
+  return new Promise((resolve,reject)=>{
+   let tx,result;
+   try{tx=db.transaction(name,mode);operation(tx.objectStore(name),x=>{result=x})}
+   catch{try{tx?.abort()}catch{}reject(Error('LOCAL_STATE_UNAVAILABLE'));return}
+   tx.oncomplete=()=>resolve(result);tx.onerror=tx.onabort=()=>reject(Error('LOCAL_STATE_UNAVAILABLE'));
+  });
+ }
+ function update(slot,fn){
+  check(slotOk(slot),'INVALID_SLOT');
+  return operate('jobs','readwrite',(os,done)=>{
+   const k=scope+':'+slot,r=os.get(k);
+   r.onsuccess=()=>{try{const next=fn(r.result);if(next===false){done(false);return}os.put(next,k);done(true)}catch{try{os.transaction.abort()}catch{}}};
+  });
+ }
+ return {
+  claim:slot=>update(slot,old=>old?false:{status:'claimed',ticket:null}),
+  record:(slot,ticket)=>update(slot,old=>old?.status==='claimed'&&old.ticket===null&&ticketOk(ticket)?{...old,ticket}:false),
+  finish:(slot,outcome)=>update(slot,old=>{
+   if(old?.status!=='claimed'||!['local-verified','review'].includes(outcome.status))return false;
+   if(outcome.status==='local-verified'&&(!ticketOk(outcome.ticket)||!equalTicket(old.ticket,outcome.ticket)))return false;
+   if(old.ticket&&!equalTicket(old.ticket,outcome.ticket))return false;
+   // Do not store arbitrary error message, raw Firebase data, or recovery secret.
+   const phase=['capture','encrypt','record','write','verify','finish'].includes(outcome.phase)?outcome.phase:null;
+   return {status:outcome.status,ticket:old.ticket,phase:outcome.status==='review'?phase:null};
+  }),
+  async rememberSetup({key,handle,confirmedRecovery,remember}){
+   check(remember===true&&confirmedRecovery===true&&key?.type==='secret'&&key.extractable===false&&key.algorithm?.name==='HKDF'&&
+    key.usages.length===1&&key.usages.includes('deriveKey')&&handle?.kind==='directory'&&handle.name==='Tokuhara-Kakeibo-Backup','SETUP_CONFIRMATION_REQUIRED');
+   return operate('settings','readwrite',(os,done)=>{const r=os.get(scope);r.onsuccess=()=>{if(r.result!==undefined){done(false);return}const created=os.add({key,handle,enabled:true},scope);created.onsuccess=()=>done(true)}});
+  },
+  getJob:slot=>{check(slotOk(slot),'INVALID_SLOT');return operate('jobs','readonly',(os,done)=>{const r=os.get(scope+':'+slot);r.onsuccess=()=>done(r.result??null)})},
+  setEnabled:enabled=>{check(typeof enabled==='boolean','INVALID_ENABLED');return operate('settings','readwrite',(os,done)=>{const r=os.get(scope);r.onsuccess=()=>{if(!r.result){done(false);return}os.put({...r.result,enabled},scope);done(true)}})},
+  getLastVerified:()=>operate('jobs','readonly',(os,done)=>{
+   const r=os.openCursor(IDBKeyRange.bound(scope+':',scope+':\uffff'),'prev');r.onsuccess=()=>{const cursor=r.result;if(!cursor){done(null);return}if(cursor.value.status==='local-verified'){done(String(cursor.key).slice(scope.length+1));return}cursor.continue()};
+  }),
+  getSetup:()=>operate('settings','readonly',(os,done)=>{const r=os.get(scope);r.onsuccess=()=>done(r.result??null)}),
+  clearSetup:()=>operate('settings','readwrite',(os,done)=>{const r=os.delete(scope);r.onsuccess=()=>done(true)}),
+  close:()=>db.close()
+ };
+}
+

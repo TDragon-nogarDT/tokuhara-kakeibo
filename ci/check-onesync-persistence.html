@@ -1,0 +1,42 @@
+<!doctype html><meta charset="utf-8"><title>OneSync persistence synthetic test</title><pre id="status">RUNNING</pre>
+<script type="module">
+import {createOneSyncController} from '../onesync-controller.mjs';
+import {openLocalBackupStore} from '../onesync-store.mjs';
+import {FOLDER_NAME} from '../onesync-crypto.mjs';
+const check=(v,m)=>{if(!v)throw Error(m)};
+try{
+ const scope='staging:synthetic-persistence';
+ const root=await navigator.storage.getDirectory(),handle=await root.getDirectoryHandle(FOLDER_NAME,{create:true});
+ // Native OPFS handle and CryptoKey are structured-cloned by Chromium; OPFS is not the OS picker.
+ let time=Date.parse('2026-12-19T14:59:00Z'),captures=0,active=true;
+ const snapshot=()=>({schemaVersion:1,_version:2,_date:new Date(time).toISOString(),'tokuhara-master-v2':'{"fixedExpenses":[],"subscriptions":[],"savings":[]}','tokuhara-month-2026-12-v2':'{"variableExpenses":[]}'});
+ const make=()=>createOneSyncController({getScope:()=>scope,assertSession:s=>s===scope,isActive:()=>active,getSnapshot:async()=>{captures++;return snapshot()},now:()=>time});
+ const count=async()=>{let n=0;for await(const h of handle.values())if(h.kind==='file')n++;return n};
+ const c=make();
+ if(!sessionStorage.getItem('phase')){
+  const e=await c.beginEnrollment();
+  await e.confirm({reenteredCode:e.recoveryCode,handle,explicitOptIn:true});
+  const res=await Promise.all([c.runIfDue({enabled:true}),make().runIfDue({enabled:true})]);
+  check(res.filter(r=>r.status==='local-verified').length===1,'unique claim');
+  check(captures===1&&await count()===1,'one capture/file');
+  sessionStorage.setItem('phase','reloaded');location.reload();
+ }else{
+  check((await c.status()).lastVerifiedSlot==='2026-12-19','persisted result');
+  check((await c.runIfDue({enabled:true})).status==='skipped','same day no duplicate');
+  check(captures===0&&await count()===1,'reopen no duplicate file');
+  time+=120000; // 00:01 JST, UTC still 19 Dec
+  check((await c.status()).slot==='2026-12-20','JST rollover');
+  active=false;let rejected=false;try{await c.runIfDue({enabled:true})}catch{rejected=true}
+  check(rejected&&captures===0,'hidden guard');active=true;
+  await c.setEnabled(false);check((await make().runIfDue({enabled:true})).status==='disabled','pause persists');
+  await c.setEnabled(true);
+  const next=await make().runIfDue({enabled:true});
+  check(next.status==='local-verified'&&next.slot==='2026-12-20','next day');
+  check(captures===1&&await count()===2,'distinct next-day file');
+  const store=await openLocalBackupStore({scope}),setup=await store.getSetup();
+  check(setup.key.extractable===false&&setup.handle.name===FOLDER_NAME,'persisted native handle/key');
+  store.close();
+  document.getElementById('status').textContent='PASS: native OPFS + IndexedDB reload, JST day rollover, pause, visibility and no duplicate';
+ }
+}catch(e){document.getElementById('status').textContent='FAIL: '+e.message}
+</script>

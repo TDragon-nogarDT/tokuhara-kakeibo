@@ -8,6 +8,9 @@ import {pathToFileURL} from 'node:url';
 const root=process.argv[2]||'.',html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 const mod=await import(pathToFileURL(path.resolve(root,'month-cas.mjs')).href);
 const integrity=await import(pathToFileURL(path.resolve(root,'month-integrity.mjs')).href);
+const receipt=await import(pathToFileURL(path.resolve(root,'receipt-integrity.mjs')).href);
+const split=await import(pathToFileURL(path.resolve(root,'split-integrity.mjs')).href);
+const finance=await import(pathToFileURL(path.resolve(root,'finance-core.mjs')).href);
 const extract=(a,b)=>{const i=html.indexOf(a),j=html.indexOf(b,i+a.length);assert(i>=0&&j>i&&html.indexOf(a,i+1)===-1,a);return html.slice(i,j)};
 const refresh=extract('tkRefreshMonthPending=month=>{',',Gu=async()=>{');
 const handlers=extract('tkResolveMonthPending=async()=>{',',vN=async()=>');
@@ -58,7 +61,7 @@ function setup({db=server(),store=storage(),uid='A',confirm=true,locks=lockManag
   Date:TestDate,localStorage:store,crypto:{randomUUID:()=>String(++ids)},tokLocalCacheKey:()=>null,writeMonthCache:()=>{cacheWrites++},
   W:()=>{},O:v=>{visible=v;ctx.D=v},Yr:(msg,type)=>notices.push({msg,type}),setTkMonthPending:v=>pending=v,
   i:()=>'',r:()=>{},fr:async()=>{},le:()=>{},Rm:x=>x,pi:async()=>{confirms++;return typeof confirm==='function'?confirm(db,store):confirm},
-  q:null,U:()=>{},X:{current:null},clearTimeout:()=>{},setTimeout:()=>0
+  q:null,U:v=>{ctx.q=v},X:{current:null},clearTimeout:()=>{},setTimeout:()=>0
  };
  const ctx=vm.createContext(deps);
  vm.runInContext(wiring+';const '+refresh+','+handlers+';',ctx);
@@ -147,3 +150,62 @@ console.log('PASS: shared browser lock rejects concurrent save and acknowledgeme
  await approved.add();assert.equal(approved.confirms(),1);assert.equal(count(approved),2);
 }
 console.log('PASS: duplicate cancellation/approval, date and share guards');
+
+// Exercise the actual shared-expense form's initialization, reconciliation and save
+// handlers (not the legacy finance-core payload builder), then the actual monthly
+// CAS handlers and history reader. No UI click simulation, AI, or external network.
+const form=html.slice(html.indexOf('function Ede('),html.indexOf('const onAiCat=async()=>',html.indexOf('function Ede('))+'const onAiCat=async'.length);
+const fextract=(a,b)=>{const i=form.indexOf(a),j=form.indexOf(b,i+a.length);assert(i>=0&&j>i,a);return form.slice(i,j)};
+const formCode=fextract('const[items,setItems]=A.useState(', 'const[dt,setDt]=A.useState(').replace('const[items,setItems]','let[items,setItems]')+
+ fextract('const getActualAmt=row=>{','const total=items.reduce(')+
+ fextract('const getSp=row=>{','const onSn=')+
+ fextract('const applyReceiptDiff=async','const onAiCat=async');
+
+function expenseForm(t,{item=null,rows,target='315',date=month+'-03',income=false,settled=false,allowAdjustment=true,name='synthetic receipt'}={}){
+ let closed=0,notices=[],prompts=0,saved=0,ctx;
+ const deps={propItem:item,propMonth:month,receiptTotal:target,dt:date,isIncome:income,sn:name,mt:'とっくん',spfl:false,settled,
+  tkDateMatchesMonth:receipt.dateMatchesMonth,tkParseReceiptTotal:receipt.parseReceiptTotal,tkReceiptDelta:receipt.receiptDelta,tkReconcileReceiptRows:receipt.reconcileReceiptRows,
+  tkReceiptAdjustmentName:receipt.RECEIPT_ADJUSTMENT_NAME,tkAllocateAdjustment:split.allocateAdjustment,tkComputeShares:split.computeShares,
+  A:{useState:init=>[rows??init(),value=>vm.runInContext('items=nextItems',Object.assign(ctx,{nextItems:value}))]},
+  Yr:(msg,type)=>notices.push({msg,type}),pi:async()=>{prompts++;return allowAdjustment},
+  propOnSave:async payload=>{saved++;return t.run(item?'yN('+JSON.stringify(item.id)+','+JSON.stringify(payload)+')':'pN('+JSON.stringify(payload)+')')},propOnClose:()=>closed++
+ };
+ ctx=vm.createContext(deps);vm.runInContext(formCode,ctx);
+ return {reconcile:()=>vm.runInContext('applyReceiptDiff()',ctx),save:()=>vm.runInContext('doSave()',ctx),rows:()=>vm.runInContext('JSON.stringify(items)',ctx),closed:()=>closed,saved:()=>saved,prompts:()=>prompts,notices};
+}
+const fixtureRows=[
+ {id:1,name:'food',amt:'100',tax:'8',cat:'food',sp:'half'},
+ {id:2,name:'daily',amt:'200',tax:'10',cat:'daily',sp:'custom',tc:'0',sa:'220'},
+ {id:3,name:'discount',amt:'-15',tax:'inc',cat:'food',sp:'half'}
+];
+{
+ const t=setup(),f=expenseForm(t,{rows:fixtureRows});
+ await f.save();assert.equal(t.db.puts,0);assert.equal(f.closed(),0);assert.match(f.notices.at(-1).msg,/一致/);
+ await f.reconcile();await f.save();assert.equal(f.closed(),1);assert.equal(t.db.puts,1);
+ const before=JSON.parse(t.db.raw),row=before.variableExpenses[0];
+ assert.equal(row.total,315);assert.equal(row.tocchan,47);assert.equal(row.sae,268);assert.equal(row.items.length,4);assert.equal(row.receiptTotal,315);
+ assert.equal(row.items[1].tocchan,0);assert.equal(row.items[1].sae,220);assert.equal(row.items[3].name,receipt.RECEIPT_ADJUSTMENT_NAME);
+ const master={advanceTransfer:230000,fixedExpenses:[],subscriptions:[],savings:[]};
+ let summary=finance.calculateHouseholdTotals(master,before);
+ assert.equal(summary.variable.total,315);assert.equal(summary.interPerson,268);
+ // Edit only name/settled state using the real saved-item initializer.
+ const edit=expenseForm(t,{item:row,name:'synthetic receipt edited',settled:true});
+ await edit.save();assert.equal(edit.closed(),1);
+ const edited=JSON.parse(t.db.raw),editedRow=edited.variableExpenses[0];
+ assert.equal(editedRow.id,row.id);assert.equal(editedRow.total,315);
+ assert.deepEqual(editedRow.items,row.items);assert.equal(finance.calculateHouseholdTotals(master,edited).interPerson,0);
+ await t.run('gN('+JSON.stringify(row.id)+')');const deleted=JSON.parse(t.db.raw);assert.equal(deleted.variableExpenses.length,0);
+ assert.equal(finance.calculateHouseholdTotals(master,deleted).variable.total,0);
+ const history=integrity.listHistoricalMonthStates(deleted);
+ assert.deepEqual(history[0].state.variableExpenses,[editedRow]);assert.deepEqual(history[1].state.variableExpenses,[row]);assert.deepEqual(history[2].state.variableExpenses,[]);
+ await t.run('mN()');assert.deepEqual(JSON.parse(t.db.raw).variableExpenses,[editedRow]);
+ assert.equal(t.db.puts,4);assert.equal(t.store.data.size,0);assert.equal(t.cacheWrites(),4);
+}
+{
+ const t=setup(),f=expenseForm(t,{rows:fixtureRows,target:'999',allowAdjustment:false});await f.reconcile();assert.equal(f.prompts(),1);await f.save();assert.equal(t.db.puts,0);
+ const invalid=expenseForm(t,{rows:[{...fixtureRows[1],sa:'221'}],target:''});await invalid.save();assert.equal(t.db.puts,0);
+ const wrongMonth=expenseForm(t,{rows:fixtureRows,target:'',date:'2027-01-01'});await wrongMonth.save();assert.equal(t.db.puts,0);
+ const income=expenseForm(t,{rows:fixtureRows,target:'',income:true});await income.save();assert.equal(t.db.puts,0,'multi-item income must never silently drop rows');assert.equal(income.closed(),0);
+ const single=expenseForm(t,{rows:[fixtureRows[0]],target:'',income:true});await single.save();assert.equal(t.db.puts,1);assert.equal(JSON.parse(t.db.raw).variableExpenses[0].total,-108);
+}
+console.log('PASS: actual shared form receipt/tax/zero shares, reconciliation, CAS add/edit/delete/undo, history, settlement and invalid input safeguards');

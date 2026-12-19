@@ -135,13 +135,20 @@ export function analyzeAssetChanges(master,snapshots,month,{todayMonth=tokyoMont
       status:currentStatus!=='complete'?currentStatus:previousStatus
     };
   });
+  const currentIds=new Set(current.accountRows.map(r=>r.account.id));
+  const common=current.accountRows.filter(r=>prevMap.has(r.account.id));
+  const added=current.accountRows.filter(r=>!prevMap.has(r.account.id)).length;
+  const removed=previous.accountRows.filter(r=>!currentIds.has(r.account.id)).length;
+  const comparable=!current.future&&common.length>0&&common.every(r=>r.value!==null&&prevMap.get(r.account.id).value!==null);
+  const scope=current.future?null:{changed:added>0||removed>0,addedCount:added,removedCount:removed,matchedCount:common.length,
+    matchedNetChange:comparable?common.reduce((n,r)=>n+(r.account.kind==='liability'?-1:1)*(r.value-prevMap.get(r.account.id).value),0):null};
   // 種類・所有者別の前月比も、両月に同じ口座集合が存在し全件入力済みの場合のみ表示。
   // 新設・廃止により構成が変わった場合は、前月0円を仮定した比較を避ける。
   const compareGroups=(currentGroups,prevGroups)=>{
     const prevGroupsMap=new Map(prevGroups.map(g=>[g.key,g]));
     return currentGroups.map(g=>{
       const p=prevGroupsMap.get(g.key);
-      const sameAccounts=!!p && g.accountIds.join('|')===p.accountIds.join('|');
+      const sameAccounts=!!p && g.accountIds.length===p.accountIds.length&&g.accountIds.every((id,i)=>id===p.accountIds[i]);
       const comparable=sameAccounts&&g.complete&&p.complete;
       return {...g,prevAmount:p?.amount??null,
         change:comparable?g.amount-p.amount:null,
@@ -159,7 +166,7 @@ export function analyzeAssetChanges(master,snapshots,month,{todayMonth=tokyoMont
       partialNet:summary.partialAssets-summary.partialLiabilities};
   });
   return {month,prevMonth,current,previous,netChange,assetChange,liabilityChange,
-    accountChanges,byType:byTypeChanges,byOwner:byOwnerChanges,trend};
+    scope,accountChanges,byType:byTypeChanges,byOwner:byOwnerChanges,trend};
 }
 
 /** 2B-2 貯蓄目標：資産連携済みの目標のみ。旧方式の概算は混在させない。 */

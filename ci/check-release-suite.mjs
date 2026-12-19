@@ -21,6 +21,11 @@ for(const name of ['income','auth','rest-auth','auth-session','backup','source-b
 run('ci/audit-joint-expenses.mjs',['--test',root]);
 run('ci/audit-financial-integrity.mjs',['--test',root]);
 run('ci/check-backup-generation.mjs',[root]);
+run('ci/check-browser-local-backup.mjs');
+run('ci/check-onesync-app-controller.mjs');
+run('ci/check-onesync-runtime.mjs');
+run('ci/check-browser-mobile-backup.mjs');
+run('ci/check-browser-mobile-folder-ui-node.mjs');
 run('ci/check-sw.mjs',[sw]);
 for(const TZ of ['Asia/Tokyo','UTC'])run('ci/check-export-calendar.mjs',[root],[],{TZ});
 console.log('PASS: complete reviewed '+mode+' release regression suite');

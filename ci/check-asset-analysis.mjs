@@ -34,3 +34,15 @@ assert(duplicate.hasDuplicateLinks);assert(duplicate.goals.every(x=>x.status==='
 assert.equal(analyzeLinkedSavingsGoals([{...g,linkedAssetAccountIds:['l']}],master,snapshots,month,opts).goals[0].status,'invalid_link');
 assert.equal(JSON.stringify({master,snapshots}),before);
 console.log('PASS: shipped asset module: zero versus missing, active periods, month changes, scope changes, goal links and no input mutation');
+assert.deepEqual(change.scope,{changed:true,addedCount:0,removedCount:1,matchedCount:2,matchedNetChange:800});
+const withNew={accounts:[...master.accounts,{id:'new',name:'新設',kind:'asset',startMonth:month}]};
+const bothMonths={'2026-11':{balances:{a:1000,l:600,ended:500}},[month]:{balances:{a:1600,l:400,new:4000}}};
+const scoped=analyzeAssetChanges(withNew,bothMonths,month,opts);
+assert.equal(scoped.netChange,4300);
+assert.deepEqual(scoped.scope,{changed:true,addedCount:1,removedCount:1,matchedCount:2,matchedNetChange:800});
+assert.equal(analyzeAssetChanges(withNew,{...bothMonths,[month]:{balances:{a:1600,new:4000}}},month,opts).scope.matchedNetChange,null);
+assert.equal(analyzeAssetChanges(withNew,{...bothMonths,[month]:{balances:{a:1600,l:400}}},month,opts).scope.matchedNetChange,800);
+assert.equal(analyzeAssetChanges(withNew,bothMonths,'2027-01',opts).scope,null);
+assert.equal(analyzeAssetChanges({accounts:withNew.accounts.filter(a=>['new','ended'].includes(a.id))},bothMonths,month,opts).scope.matchedNetChange,null);
+assert.equal(analyzeAssetChanges({accounts:[master.accounts[0]]},{'2026-11':{balances:{a:0}},[month]:{balances:{a:0}}},month,opts).scope.matchedNetChange,0);
+console.log('PASS: common-account scope distinguishes new/ended accounts, liabilities, missing and zero balances');
