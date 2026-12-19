@@ -42,10 +42,12 @@ export async function openLocalBackupStore({scope,indexedDB=globalThis.indexedDB
   async rememberSetup({key,handle,confirmedRecovery,remember}){
    check(remember===true&&confirmedRecovery===true&&key?.type==='secret'&&key.extractable===false&&key.algorithm?.name==='HKDF'&&
     key.usages.length===1&&key.usages.includes('deriveKey')&&handle?.kind==='directory'&&handle.name==='Tokuhara-Kakeibo-Backup','SETUP_CONFIRMATION_REQUIRED');
-   return operate('settings','readwrite',(os,done)=>{const r=os.put({key,handle},scope);r.onsuccess=()=>done(true)});
+   return operate('settings','readwrite',(os,done)=>{const r=os.get(scope);r.onsuccess=()=>{if(r.result!==undefined){done(false);return}const created=os.add({key,handle},scope);created.onsuccess=()=>done(true)}});
   },
+  getJob:slot=>{check(slotOk(slot),'INVALID_SLOT');return operate('jobs','readonly',(os,done)=>{const r=os.get(scope+':'+slot);r.onsuccess=()=>done(r.result??null)})},
   getSetup:()=>operate('settings','readonly',(os,done)=>{const r=os.get(scope);r.onsuccess=()=>done(r.result??null)}),
   clearSetup:()=>operate('settings','readwrite',(os,done)=>{const r=os.delete(scope);r.onsuccess=()=>done(true)}),
   close:()=>db.close()
  };
 }
+
