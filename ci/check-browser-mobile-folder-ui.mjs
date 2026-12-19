@@ -35,5 +35,26 @@ try{
  await page.locator('#restore').setInputFiles({name,mimeType:'application/octet-stream',buffer:corrupt});
  await page.waitForFunction(()=>document.getElementById('result').textContent.startsWith('不合格'));
  assert.deepEqual(errors,[]);
+ // Exercise direct-folder logic with a simulated picker, not Android's OS picker.
+ await page.addInitScript(()=>{
+  const files=new Map();
+  window.showDirectoryPicker=async opts=>{
+   if(opts.mode!=='readwrite')throw Error('MODE');
+   return {kind:'directory',name:'OneSyncFiles',queryPermission:async()=> 'granted',
+    async getFileHandle(name,options={}){
+     if(!files.has(name)){if(!options.create)throw new DOMException('missing','NotFoundError');files.set(name,new Uint8Array())}
+     return {getFile:async()=>new File([files.get(name)],name),createWritable:async()=>({
+      write:async bytes=>files.set(name,bytes.slice()),close:async()=>{},abort:async()=>{}})};
+    }};
+  };
+ });
+ await page.reload();
+ await page.locator('#prepare').click();
+ await page.waitForFunction(()=>!document.getElementById('folder').disabled);
+ await page.locator('#folder').click();
+ await page.waitForFunction(()=>document.getElementById('handoff').textContent.includes('保存・復号照合済み'));
+ assert.equal(await page.locator('#download').isDisabled(),true);
+ assert.deepEqual(errors,[]);
+ console.log('PASS: Chromium direct-folder flow with simulated picker; native Android picker unverified');
  console.log('PASS: local Chromium synthetic UI, download, matching file verification, tamper rejection');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
