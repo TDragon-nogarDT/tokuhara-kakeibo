@@ -28,6 +28,11 @@ let folder=directory(),target=localFolderDestination(folder.handle);
 await target.createOnly(a);assert.deepEqual(await target.readExact(a.id),a.bytes);
 await assert.rejects(target.createOnly(a),/BACKUP_ALREADY_EXISTS/);
 assert.throws(()=>localFolderDestination({...folder.handle,name:'Other'}),/WRONG_BACKUP_FOLDER/);
+assert.throws(()=>localFolderDestination({...folder.handle,name:'OneSyncFiles'}),/WRONG_BACKUP_FOLDER/);
+assert.throws(()=>localFolderDestination({...folder.handle,name:'Download'},{syntheticOneSync:true}),/WRONG_BACKUP_FOLDER/);
+const synthetic=directory();synthetic.handle.name='OneSyncFiles';
+const syntheticTarget=localFolderDestination(synthetic.handle,{syntheticOneSync:true});
+await syntheticTarget.createOnly(a);assert.deepEqual(await syntheticTarget.readExact(a.id),a.bytes);
 function fixture(mode){
  const d=directory(mode),records=new Map();let captures=0,session=true;
  const store={async claim(slot){if(records.has(slot))return false;records.set(slot,{status:'claimed',ticket:null});return true},
