@@ -89,3 +89,52 @@ const card=vm.runInContext('JSON.stringify(TkSpendingInsight({insight,loading:fa
 assert(card.includes('¥2937')&&card.includes('¥1400')&&card.includes('¥10000')&&card.includes('+¥400'));
 assert(vm.runInContext('JSON.stringify(TkSpendingInsight({insight:null,loading:false}))',renderCtx).includes('集計できません'));
 console.log('PASS: actual bundled insight card displays estimate, comparable amount, budget reference and unavailable state');
+
+// Settlement basis must describe the exact existing balance and inter-person claims.
+const {buildSettlementBasis}=await load('finance-core.mjs');
+const splitRow=(name,method,tocchan,sae,extra={})=>({name,method,tocchan,sae,total:tocchan+sae,date:'2026-11-12',...extra});
+const settlementMaster={advanceTransfer:500,fixedExpenses:[{id:'rent',total:200,tocchan:100,sae:100}],subscriptions:[{id:'sub',total:40,tocchan:20,sae:20}],savings:[{name:'積立',total:200,tocchan:100,sae:100}]};
+const settlementData={
+ _masterSnapshot:{...settlementMaster,advanceTransfer:0,savings:[{name:'積立',total:100,tocchan:40,sae:60}]},
+ fixedOverrides:{rent:{total:300,tocchan:120,sae:180}},
+ variableExpenses:[
+  splitRow('共同','共同口座（住信SBI）',70,30),
+  splitRow('個人T','とっくん',20,80),
+  splitRow('個人S','さえさん',50,50),
+  splitRow('精算済','とっくん',0,99,{settled:true}),
+  splitRow('貯蓄口座','積立（貯蓄口座）',100,200),
+  splitRow('収入','共同口座（住信SBI）',-10,-20,{isIncome:true}),
+  splitRow('値引き','とっくん',-3,-7),
+  splitRow('例外','不明',8,12),
+  splitRow('共同精算済','共同口座（住信SBI）',4,6,{settled:true}),
+  splitRow('曖昧','とっくん・さえさん',3,5)
+ ]
+};
+const beforeBasis=JSON.stringify({settlementMaster,settlementData});
+const settlementTotals=calculateHouseholdTotals(settlementMaster,settlementData);
+const basis=buildSettlementBasis(settlementMaster,settlementData,settlementTotals);
+assert.equal(basis.valid,true);assert.equal(basis.source,'snapshot');assert.equal(basis.snapshotIncomplete,false);
+assert.deepEqual(basis.people.map(p=>[p.fixed,p.subs,p.variable,p.saving,p.advance,p.balance]),[[120,20,72,40,0,252],[180,20,28,60,0,288]]);
+assert.equal(basis.paidT,78);assert.equal(basis.paidS,53);assert.equal(basis.interPerson,25);
+assert.deepEqual(basis.tocchanClaims.map(r=>r.amount),[80,-7,5]);assert.deepEqual(basis.saeClaims.map(r=>r.amount),[50,3]);
+assert.equal(basis.savingsPaidCount,1);assert.equal(basis.settledPersonalCount,1);assert.equal(basis.unknownSharedCount,1);assert.equal(basis.ambiguousCount,1);assert.equal(basis.sharedWithSettledCount,1);
+const liveBasis=buildSettlementBasis(settlementMaster,settlementData,calculateHouseholdTotals(settlementMaster,settlementData,true),true);
+assert.equal(liveBasis.source,'live');assert.deepEqual(liveBasis.people.map(p=>p.balance),[-188,-172]);
+assert.equal(buildSettlementBasis(settlementMaster,settlementData,{...settlementTotals,tocchanBalance:253}).valid,false);
+assert.equal(buildSettlementBasis(settlementMaster,settlementData,{...settlementTotals,interPerson:26}).valid,false);
+assert.equal(buildSettlementBasis(settlementMaster,{variableExpenses:[{total:10}]},settlementTotals).valid,false);
+const noTransfers={variableExpenses:[],_masterSnapshot:{fixedExpenses:[],subscriptions:[],savings:[],advanceTransfer:0}};
+assert.deepEqual(buildSettlementBasis(master,noTransfers,calculateHouseholdTotals(master,noTransfers)).people.map(p=>p.balance),[0,0]);
+assert.equal(buildSettlementBasis(master,{variableExpenses:[]},calculateHouseholdTotals(master,{variableExpenses:[]})).source,'fallback');
+assert.equal(JSON.stringify({settlementMaster,settlementData}),beforeBasis);
+// Real rendered component expanded, including signed discounts, exclusions and source.
+const basisStart=html.indexOf('function TkSettlementBasis('),basisEnd=html.indexOf('function Ode(',basisStart);
+assert(basisStart>=0&&basisEnd>basisStart);
+const basisCtx=vm.createContext({basis,A:{Fragment:'fragment',useState:()=>[true,()=>{}]},h:{t1:'white',t2:'gray',t3:'gray',bg2:'black',glassBorder:'gray',warning:'orange'},se:v=>'¥'+v,u:{jsx:(tag,props)=>({tag,props}),jsxs:(tag,props)=>({tag,props})}});
+vm.runInContext(html.slice(basisStart,basisEnd),basisCtx);
+const basisTree=vm.runInContext('JSON.stringify(TkSettlementBasis({basis,recorded:true}))',basisCtx);
+for(const value of ['共同口座必要額','¥252','¥288','¥25','¥-7','貯蓄口座払い','保存済み月次設定','振込設定','要確認'])assert(basisTree.includes(value),value);
+assert(vm.runInContext('JSON.stringify(TkSettlementBasis({basis:{valid:false},recorded:true}))',basisCtx).includes('照合できません'));
+assert(html.includes('selectedMonthKnown?buildSettlementBasis(propMaster,propMonthData,t,propMonth===eN()):null'));
+assert(html.includes('選択月の読み込み後に精算額・振込指示を表示します。'));
+console.log('PASS: settlement explanation agrees with existing totals, zero advance, overrides, snapshot/live, both payment routes, exclusions, negative/settled/ambiguous and bundled display');

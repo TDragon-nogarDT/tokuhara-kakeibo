@@ -214,6 +214,24 @@ export function makeSavingsPaymentPredicate(savings = []) {
   return (expense = {}) => savingsMethods.has(expense.method);
 }
 
+// Separate payment routes once, using the existing settlement rules.
+function settlementRows(variableExpenses, savings, detail=false) {
+  const isSavingsPayment=makeSavingsPaymentPredicate(savings);
+  const nonSavings=variableExpenses.filter(item=>!isSavingsPayment(item));
+  const paidByTocchan=item=>item.method?.includes("とっくん")&&!item.method?.includes("家族");
+  const paidBySae=item=>item.method?.includes("さえさん")&&!item.method?.includes("家族");
+  return {
+    shared:nonSavings.filter(item=>!isPersonalPayment(item)),
+    tocchanClaims:nonSavings.filter(item=>!item.settled&&paidByTocchan(item)),
+    saeClaims:nonSavings.filter(item=>!item.settled&&paidBySae(item)),
+    ...(detail?{settledPersonal:nonSavings.filter(item=>item.settled&&isPersonalPayment(item)),
+    savingsPaid:variableExpenses.filter(isSavingsPayment),
+    ambiguous:nonSavings.filter(item=>paidByTocchan(item)&&paidBySae(item)),
+    unknownShared:nonSavings.filter(item=>!isPersonalPayment(item)&&!/^(共同|家族)(クレカ|口座)/.test(item.method||"")),
+    sharedWithSettled:nonSavings.filter(item=>!isPersonalPayment(item)&&item.settled)}:{})
+  };
+}
+
 /**
  * 共同口座精算・個人間立替精算を含む月次集計。
  * v0011 の Dl(master, monthData, forceLive) と同じ計算順序を維持する。
@@ -238,13 +256,9 @@ export function calculateHouseholdTotals(master, monthData, forceLive = false) {
   );
 
   const variableExpenses = monthData.variableExpenses || [];
-  const isSavingsPayment = makeSavingsPaymentPredicate(savings);
-
-  // 貯蓄口座払いは精算対象外。ただし variable / expense / grand の実績集計には含む。
-  const nonSavingsVariable = variableExpenses.filter((item) => !isSavingsPayment(item));
-
-  // 個人払いは共同口座精算から除外し、interPersonでのみ精算する。
-  const sharedSettlementVariable = nonSavingsVariable.filter((item) => !isPersonalPayment(item));
+  // 貯蓄口座払いと個人払いは共同口座精算から除外（従来と同じ分類）。
+  const routes = settlementRows(variableExpenses, savings);
+  const sharedSettlementVariable = routes.shared;
 
   const variable = sumAmounts(variableExpenses);
   const sharedVariable = sumAmounts(sharedSettlementVariable);
@@ -278,13 +292,8 @@ export function calculateHouseholdTotals(master, monthData, forceLive = false) {
     catTotals[category].sae += item.sae || 0;
   });
 
-  const tocchanPaidForSae = nonSavingsVariable
-    .filter((item) => !item.settled && item.method?.includes("とっくん") && !item.method?.includes("家族"))
-    .reduce((sum, item) => sum + (item.sae || 0), 0);
-
-  const saePaidForTocchan = nonSavingsVariable
-    .filter((item) => !item.settled && item.method?.includes("さえさん") && !item.method?.includes("家族"))
-    .reduce((sum, item) => sum + (item.tocchan || 0), 0);
+  const tocchanPaidForSae = routes.tocchanClaims.reduce((sum, item) => sum + (item.sae || 0), 0);
+  const saePaidForTocchan = routes.saeClaims.reduce((sum, item) => sum + (item.tocchan || 0), 0);
 
   const interPerson = tocchanPaidForSae - saePaidForTocchan;
 
@@ -428,4 +437,38 @@ export function buildSharedYearReport({year,currentMonth,records,master}) {
     for(const row of rows){const cat=typeof row.category==='string'&&row.category?row.category:'other';result.catTotals[cat]=(result.catTotals[cat]||0)+row.total;}
   }
   return result;
+}
+
+// Read-only settlement explanation. Derive from the same routes and existing totals,
+// then verify the displayed equations rather than independently rounding amounts.
+export function buildSettlementBasis(master, monthData, totals, forceLive=false) {
+  if(!master||!monthData||!totals||!Array.isArray(monthData.variableExpenses))return null;
+  const snapshot=forceLive?null:monthData._masterSnapshot;
+  const savings=snapshot?.savings||master.savings||[];
+  const rows=monthData.variableExpenses;
+  const finite=n=>typeof n==='number'&&Number.isFinite(n);
+  const hasShares=r=>r&&finite(r.tocchan)&&finite(r.sae);
+  if(!Array.isArray(savings)||!savings.every(r=>r&&typeof r==="object")||!rows.every(r=>hasShares(r)&&(r.method==null||typeof r.method==='string'))||
+     ![totals.fixed,totals.subs,totals.savings,totals.grand].every(hasShares)||
+     ![totals.advance,totals.tocchanBalance,totals.saeBalance,totals.tocchanPaidForSae,totals.saePaidForTocchan,totals.interPerson].every(finite))return {valid:false};
+  const routes=settlementRows(rows,savings,true);
+  const shared=sumAmounts(routes.shared);
+  const close=(a,b)=>finite(a)&&finite(b)&&Math.abs(a-b)<1e-7;
+  const people=['tocchan','sae'].map(person=>{
+    const fixed=totals.fixed[person],subs=totals.subs[person],variable=shared[person],saving=totals.savings[person];
+    const required=saving+(fixed+subs+variable),balance=required-totals.advance;
+    return {person,fixed,subs,variable,saving,required,advance:totals.advance,balance,totalBurden:totals.grand[person]};
+  });
+  const claim=(r,side)=>({id:r.id??null,date:typeof r.date==='string'?r.date:'',name:typeof r.name==='string'&&r.name?r.name:'名称なし',amount:r[side]});
+  const tocchanClaims=routes.tocchanClaims.map(r=>claim(r,'sae'));
+  const saeClaims=routes.saeClaims.map(r=>claim(r,'tocchan'));
+  const paidT=tocchanClaims.reduce((n,r)=>n+r.amount,0),paidS=saeClaims.reduce((n,r)=>n+r.amount,0);
+  const valid=people.every(p=>close(p.balance,totals[p.person+'Balance']))&&close(paidT,totals.tocchanPaidForSae)&&
+    close(paidS,totals.saePaidForTocchan)&&close(paidT-paidS,totals.interPerson);
+  if(!valid)return {valid:false};
+  return {valid:true,people,source:forceLive?'live':snapshot?'snapshot':'fallback',
+    snapshotIncomplete:!!snapshot&&(!Array.isArray(snapshot.fixedExpenses)||!Array.isArray(snapshot.subscriptions)||!Array.isArray(snapshot.savings)||snapshot.advanceTransfer==null),
+    sharedCount:routes.shared.length,savingsPaidCount:routes.savingsPaid.length,settledPersonalCount:routes.settledPersonal.length,
+    ambiguousCount:routes.ambiguous.length,unknownSharedCount:routes.unknownShared.length,sharedWithSettledCount:routes.sharedWithSettled.length,
+    paidT,paidS,interPerson:totals.interPerson,tocchanClaims,saeClaims};
 }
