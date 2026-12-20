@@ -6,6 +6,30 @@ const check=(ok,code)=>{if(!ok)throw Error(code)};
 export const ONESYNC_FREE_MAX_BYTES=10_000_000;
 const slotOf=t=>new Date(t).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
 const validScope=s=>typeof s==='string'&&/^(staging|production):[A-Za-z0-9_-]{1,128}$/.test(s);
+// Calendar math uses already-converted JST day labels, not the device timezone.
+const DAY=86400000,isoDay=t=>new Date(t).toISOString().slice(0,10);
+const dayTime=s=>{const t=Date.parse(s+'T00:00:00Z');check(/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(t)&&isoDay(t)===s,'INVALID_HISTORY_DATE');return t};
+const monday=t=>t-((new Date(t).getUTCDay()+6)%7)*DAY;
+const monthStart=(t,offset)=>{const d=new Date(t);d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+offset);return isoDay(+d)};
+export function summarizeBackupHistory(today,rows){
+ const end=dayTime(today),dailyFrom=isoDay(end-29*DAY),weeklyFrom=isoDay(monday(end)-11*7*DAY),monthlyFrom=monthStart(end,-23);
+ check(Array.isArray(rows),'INVALID_HISTORY');
+ const records=new Map();
+ for(const row of rows){
+  if(!row||typeof row.slot!=='string')continue;
+  try{dayTime(row.slot)}catch{continue}
+  if(row.slot<monthlyFrom||row.slot>today)continue;
+  const status=['local-verified','claimed','review'].includes(row.status)?row.status:'review';
+  // Ambiguous duplicate records must not be counted as verified.
+  records.set(row.slot,records.has(row.slot)?'review':status);
+ }
+ const saved=[...records].filter(([,s])=>s==='local-verified').map(([d])=>d).sort().reverse();
+ const daily=saved.filter(d=>d>=dailyFrom);
+ const select=(from,key)=>{const seen=new Set();return saved.filter(d=>{if(d<from)return false;const k=key(d);if(seen.has(k))return false;seen.add(k);return true})};
+ const weekly=select(weeklyFrom,d=>isoDay(monday(dayTime(d)))),monthly=select(monthlyFrom,d=>d.slice(0,7));
+ const recent=Array.from({length:7},(_,i)=>{const slot=isoDay(end-i*DAY);return {slot,status:records.get(slot)??'not-attempted'}});
+ return {today,dailyFrom,weeklyFrom,monthlyFrom,daily,weekly,monthly,distinctCount:new Set([...daily,...weekly,...monthly]).size,recordCount:saved.length,recent,cloudSync:'unverified'};
+}
 export function createOneSyncController({getScope,assertSession,isActive,getSnapshot,openStore=openLocalBackupStore,now=Date.now}){
  check([getScope,assertSession,isActive,getSnapshot,openStore,now].every(f=>typeof f==='function'),'INVALID_DEPENDENCIES');
  const scope=getScope();check(validScope(scope),'INVALID_SCOPE');
@@ -33,6 +57,41 @@ export function createOneSyncController({getScope,assertSession,isActive,getSnap
   async status(){
    return useStore(async s=>{const setup=await s.getSetup(),slot=slotOf(now());const job=await s.getJob(slot),lastVerifiedSlot=await s.getLastVerified();guard();
     return {configured:!!setup,enabled:setup?.enabled===true,lastVerifiedSlot,slot,jobStatus:job?.status??'not-attempted',cloudSync:'unverified'};
+   });
+  },
+  async history(){
+   return useStore(async s=>{
+    const setup=await s.getSetup(),today=slotOf(now());guard();
+    check(setup,'SETUP_REQUIRED');
+    // An older cached store can coexist briefly with this controller during an update.
+    check(typeof s.getHistory==='function','HISTORY_UNAVAILABLE');
+    const rows=await s.getHistory(monthStart(dayTime(today),-23),today);guard();
+    return summarizeBackupHistory(today,rows);
+   });
+  },
+  // Explicit read-only check of the ONE exact file corresponding to the latest verified journal.
+  // No directory enumeration, file creation, decryption, key export or cloud access.
+  async verifyLatest(){
+   return useStore(async s=>{
+    const setup=await s.getSetup(),slot=await s.getLastVerified();guard();
+    if(!setup||!slot)return {slot:null,status:'no-record',cloudSync:'unverified'};
+    const result=status=>({slot,status,cloudSync:'unverified'});
+    const job=await s.getJob(slot);guard();
+    const id=job?.ticket?.id,expected=job?.ticket?.sha256;
+    if(job?.status!=='local-verified'||typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)||typeof expected!=='string'||!/^[0-9a-f]{64}$/.test(expected))return result('unavailable');
+    const handle=setup.handle;
+    try{
+     localFolderDestination(handle);
+     const permission=await handle.queryPermission({mode:'readwrite'});guard();
+     if(permission!=='granted')return result('permission-required');
+     const entry=await handle.getFileHandle('tk-kakeibo-'+id+'.tkb',{create:false});guard();
+     const file=await entry.getFile();guard();
+     if(!Number.isSafeInteger(file.size)||file.size<=0||file.size>ONESYNC_FREE_MAX_BYTES)return result('mismatch');
+     const bytes=await file.arrayBuffer();guard();
+     if(bytes.byteLength!==file.size)return result('mismatch');
+     const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');guard();
+     return result(hash===expected?'matched':'mismatch');
+    }catch(err){guard();return result(err?.name==='NotFoundError'?'missing':err?.name==='NotAllowedError'?'permission-required':'unavailable')}
    });
   },
   async setEnabled(enabled){
