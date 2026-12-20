@@ -55,17 +55,41 @@ for(const phase of ['file','request','parse','apply']){
 }
 assert.match(tkAiReadErrorMessage(Error('AI応答の形式が不正または未完了です'),'request'),/不完全/);
 assert.match(tkAiReadErrorMessage(Error('AI機能がOFFです'),'request'),/OFF/);
+// Actual inline preparation and diagnostics helpers; image decoder is exercised in Chromium.
+const helperStart=html.indexOf('// Normalize receipt images on-device');
+const helperEnd=html.indexOf('async function tkAiRequest(body){',helperStart);
+assert(helperStart>=0&&helperEnd>helperStart);
+const helperSource=html.slice(helperStart,helperEnd);
+const helperVm=vm.createContext({tkAiReadErrorMessage});
+vm.runInContext(helperSource,helperVm);
+const {tkReceiptImagePlan,tkAiSafeHttpError,tkReceiptReadError}=vm.runInContext('({tkReceiptImagePlan,tkAiSafeHttpError,tkReceiptReadError})',helperVm);
+assert.deepEqual({...tkReceiptImagePlan(345,1536)},{width:345,height:1536});
+assert.deepEqual({...tkReceiptImagePlan(1500,9000)},{width:833,height:5000});
+for(const [w,h] of [[12000,9000],[4000,4000],[10000,1]]){
+ const p=tkReceiptImagePlan(w,h);assert(p.width>=1&&p.height>=1&&p.width*p.height<=10000000&&Math.max(p.width,p.height)<=5000);
+}
+for(const size of [0,NaN,Infinity,-1,1.2])assert.throws(()=>tkReceiptImagePlan(size,100));
+for(const [reason,message] of [['billing','You have reached your specified API usage limits. PRIVATE'],['billing','Your credit balance is too low. PRIVATE'],['size','image exceeds maximum dimensions PRIVATE'],['format','Image does not match the provided media type PRIVATE'],['unknown','PRIVATE']]){
+ const err=tkAiSafeHttpError(400,{type:'error',error:{type:'invalid_request_error',message}});
+ assert.equal(err.tkAiReason,reason);
+ const display=tkReceiptReadError(err,'request');
+ assert.match(display,new RegExp('AI-'+reason.toUpperCase()));assert(!display.includes('PRIVATE'));
+}
+assert.match(tkReceiptReadError(tkAiSafeHttpError(400,{error:'PRIVATE'}),'request'),/AI-PROXY/);
+assert.match(tkReceiptReadError(tkAiSafeHttpError(413,null),'request'),/AI-SIZE/);
+assert.match(tkReceiptReadError(tkAiSafeHttpError(400,null),'request'),/AI-UNKNOWN/);
 // Exercise the actual bundled handlers with in-memory files and a fake AI.
 const handlers=[...html.matchAll(/const onPhoto=async ev=>\{[^\n]+/g)].map(m=>m[0]);
 assert.equal(handlers.length,2);
 for(const handler of handlers){
- for(const scenario of ['webp-jpg','pdf','unsupported','cancel','http','parse','file-read']){
-  const calls=[],errors=[],loading=[],warnings=[];
+ for(const scenario of ['webp-jpg','pdf','unsupported','cancel','http','parse','file-read','prepare-fail']){
+  const calls=[],errors=[],loading=[],warnings=[],preparedCalls=[];
   const actual=scenario==='pdf'?'application/pdf':'image/webp';
   const bytes=scenario==='unsupported'?Buffer.from('invalid'):samples[actual];
   const file=new Blob([bytes],{type:scenario==='pdf'?'application/pdf':'image/jpeg'});
   const context=vm.createContext({
-   file,tkValidateAiFile,tkAiFileMediaType,tkAiReadErrorMessage,Ka:()=>true,
+   file,tkValidateAiFile,tkAiFileMediaType,tkAiReadErrorMessage,tkReceiptReadError,Ka:()=>true,
+   tkPrepareReceiptBlob:async(f,media)=>{preparedCalls.push(media);assert.equal(f,file);if(scenario==="prepare-fail")throw Error("PRIVATE");return media==="application/pdf"?f:new Blob([samples["image/jpeg"]],{type:"image/jpeg"});},
    Yr:(m)=>warnings.push(m),qh:async()=>scenario!=='cancel',
    setPl:v=>loading.push(v),setPe:v=>errors.push(v),
    FileReader:class {
@@ -77,27 +101,29 @@ for(const handler of handlers){
    Q$:v=>v?'personal':'joint',
    tkAiRequest:async body=>{
     calls.push(body);
-    if(scenario==='http')throw Error('AI通信に失敗しました (HTTP 400)');
+    if(scenario==='http')throw tkAiSafeHttpError(400,{type:'error',error:{type:'invalid_request_error',message:'Image does not match the provided media type PRIVATE'}});
     return {content:[{text:scenario==='parse'?'bad json':'{"total":101,"category":"other","items":[]}'}]};
    },
    tkParseReceiptTotal:n=>n, setReceiptTotal:()=>{},setSn:()=>{},setDt:()=>{},
    items:[{id:1,cat:'other'}],upd:()=>{},
   });
   await vm.runInContext(handler+'\nonPhoto({target:{files:[file]}})',context);
-  if(['unsupported','cancel','file-read'].includes(scenario))assert.equal(calls.length,0);
+  assert.deepEqual(preparedCalls,['unsupported','cancel'].includes(scenario)?[]:[actual]);
+  if(['unsupported','cancel','file-read','prepare-fail'].includes(scenario))assert.equal(calls.length,0);
   else{
    assert.equal(calls.length,1);
    const payload=calls[0].messages[0].content[0];
    assert.equal(payload.type,actual==='application/pdf'?'document':'image');
-   assert.equal(payload.source.media_type,actual);
-   assert.equal(payload.source.data,bytes.toString('base64'));
+   assert.equal(payload.source.media_type,actual==="application/pdf"?actual:"image/jpeg");
+   assert.equal(payload.source.data,(actual==="application/pdf"?bytes:samples["image/jpeg"]).toString('base64'));
   }
   if(scenario==='unsupported')assert.match(warnings[0],/実際の形式/);
-  if(scenario==='http')assert.match(errors.at(-1),/HTTP 400/);
+  if(scenario==='http')assert.match(errors.at(-1),/AI-FORMAT/);
+  if(scenario==='prepare-fail')assert.match(errors.at(-1),/端末内で変換/);
   if(scenario==='parse')assert.match(errors.at(-1),/明細に変換/);
   if(scenario==='file-read')assert.match(errors.at(-1),/読み込めません/);
   if(loading.length)assert.deepEqual(loading,[true,false]);
   assert(!errors.join(' ').includes('PRIVATE'));
  }
 }
-console.log('PASS: AI file input boundaries, binary MIME signatures, safe error classification, unchanged bytes, consent and both actual receipt handlers with mocked AI');
+console.log('PASS: AI file input boundaries, binary MIME signatures, safe error classification, JPEG preparation, unchanged PDF bytes, consent and both actual receipt handlers with mocked AI');

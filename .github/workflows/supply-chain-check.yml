@@ -115,6 +115,13 @@ jobs:
           CHROME="$(command -v google-chrome || command -v chromium)"
           node ci/check-browser-mobile-folder-ui.mjs "$RUNNER_TEMP/release-browser/node_modules/playwright-core/index.mjs" "$CHROME"
 
+      - name: Test receipt image normalization in Chromium (synthetic images only)
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          CHROME="$(command -v google-chrome || command -v chromium)"
+          node ci/check-receipt-image-browser.mjs /tmp/kakeibo-staging-test/public "$RUNNER_TEMP/release-browser/node_modules/playwright-core/index.mjs" "$CHROME"
+
       - name: Test native Web Locks and synthetic monthly save in Chromium
         timeout-minutes: 5
         run: |
