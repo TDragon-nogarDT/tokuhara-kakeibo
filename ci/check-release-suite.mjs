@@ -27,5 +27,7 @@ run('ci/check-onesync-runtime.mjs');
 run('ci/check-browser-mobile-backup.mjs');
 run('ci/check-browser-mobile-folder-ui-node.mjs');
 run('ci/check-sw.mjs',[sw]);
+run('ci/check-integrated-ui-browser.mjs',[root]);
+run('ci/check-app-flow-browser.mjs',[root]);
 for(const TZ of ['Asia/Tokyo','UTC'])run('ci/check-export-calendar.mjs',[root],[],{TZ});
 console.log('PASS: complete reviewed '+mode+' release regression suite');

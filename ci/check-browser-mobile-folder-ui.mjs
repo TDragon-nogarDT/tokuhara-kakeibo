@@ -8,9 +8,9 @@ const require=createRequire(import.meta.url);
 const [driver,chrome]=process.argv.slice(2);
 const {chromium}=driver?await import(pathToFileURL(driver).href):require('playwright');
 const root=new URL('../',import.meta.url);
-const allowed=new Set(['/ci/check-browser-mobile-folder.html','/ci/check-browser-mobile-folder.mjs','/ci/browser-mobile-backup.mjs','/ci/browser-local-backup.mjs','/backup-integrity.mjs','/ci/check-browser-local-store.html','/ci/browser-local-store.mjs','/onesync-crypto.mjs','/onesync-store.mjs']);
+const allowed=new Set(['/ci/check-browser-mobile-folder.html','/ci/check-browser-mobile-folder.mjs','/ci/browser-mobile-backup.mjs','/ci/browser-local-backup.mjs','/backup-integrity.mjs','/ci/check-browser-local-store.html','/ci/browser-local-store.mjs','/onesync-crypto.mjs','/onesync-store.mjs','/onesync-controller.mjs','/ci/check-onesync-persistence.html']);
 const server=createServer(async(req,res)=>{
- if(!allowed.has(req.url)){res.writeHead(404).end();return}
+ if(req.method!=='GET'||!allowed.has(req.url)){res.writeHead(404).end();return}
  try{const bytes=await readFile(fileURLToPath(new URL(req.url.slice(1),root)));
  res.writeHead(200,{'Content-Type':req.url.endsWith('.html')?'text/html; charset=utf-8':'text/javascript; charset=utf-8'}).end(bytes)}
  catch{res.writeHead(500).end()}
@@ -18,8 +18,17 @@ const server=createServer(async(req,res)=>{
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 let browser;
 try{
- browser=await chromium.launch({executablePath:chrome||process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
- const page=await browser.newPage({acceptDownloads:true,viewport:{width:412,height:915},isMobile:true,hasTouch:true});
+ browser=await chromium.launch({executablePath:chrome||process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1','--disable-background-networking','--no-proxy-server']});
+ const origin='http://127.0.0.1:'+server.address().port;
+ const newIsolatedPage=async(options={})=>{
+  const context=await browser.newContext({serviceWorkers:'block',...options});
+  await context.route('**/*',route=>{
+   const req=route.request(),url=new URL(req.url());
+   return url.origin===origin&&req.method()==='GET'&&allowed.has(url.pathname)&&!url.search?route.continue():route.abort('blockedbyclient');
+  });
+  return context.newPage();
+ };
+ const page=await newIsolatedPage({acceptDownloads:true,viewport:{width:412,height:915},isMobile:true,hasTouch:true});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:'+server.address().port+'/ci/check-browser-mobile-folder.html');
  await page.locator('#prepare').click();
@@ -57,9 +66,13 @@ try{
  assert.deepEqual(errors,[]);
  console.log('PASS: Chromium direct-folder flow with simulated picker; native Android picker unverified');
  console.log('PASS: local Chromium synthetic UI, download, matching file verification, tamper rejection');
- const storePage=await browser.newPage();
+ const storePage=await newIsolatedPage();
  await storePage.goto('http://127.0.0.1:'+server.address().port+'/ci/check-browser-local-store.html');
  await storePage.waitForFunction(()=>document.getElementById('status').textContent!=='RUNNING');
  const status=await storePage.locator('#status').textContent();
  assert.match(status,/^PASS:/);console.log(status);
+ const persistencePage=await newIsolatedPage();
+ await persistencePage.goto('http://127.0.0.1:'+server.address().port+'/ci/check-onesync-persistence.html');
+ await persistencePage.waitForFunction(()=>/^(PASS|FAIL):/.test(document.getElementById('status')?.textContent||''));
+ const persistence=await persistencePage.locator('#status').textContent();assert.match(persistence,/^PASS:/);console.log(persistence);
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
