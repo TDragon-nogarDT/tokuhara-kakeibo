@@ -76,6 +76,11 @@ if(staging){
  for(const opts of [{enabled:false},{missingApp:true},{switchAt:'id'},{switchAt:'app'},{switchAt:'off'}]){
   const bad=aiSetup(opts);await assert.rejects(()=>bad.run(expr));assert.equal(bad.requests.length,0);
  }
+ const fail400=aiSetup({status:400,reply:{type:'error',error:{type:'invalid_request_error',message:'Your credit balance is too low. PRIVATE'}}});
+ await assert.rejects(()=>fail400.run(expr),err=>err.tkAiReason==='billing'&&!err.message.includes('PRIVATE'));assert.equal(fail400.requests.length,1);
+ for(const opts of [{status:400,switchAt:'body'},{status:400,switchAt:'off-body'}]){
+  const bad=aiSetup(opts);await assert.rejects(()=>bad.run(expr),err=>!err.tkAiReason);assert.equal(bad.requests.length,1);
+ }
  for(const opts of [{switchAt:'fetch'},{switchAt:'body'},{switchAt:'off-body'},{status:401},{status:429},{reply:null},{reply:{type:'error'}},{reply:{content:[{type:'text',text:''}]}},{reply:{content:[{type:'image'}]}},{reply:{...validReply,stop_reason:'max_tokens'}}]){
   const bad=aiSetup(opts);await assert.rejects(()=>bad.run(expr));assert.equal(bad.requests.length,1);
  }
