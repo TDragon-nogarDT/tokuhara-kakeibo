@@ -101,7 +101,7 @@ const select=async(page,label,value)=>{
  await control.waitFor({state:'visible'});assert.equal(await control.count(),1,label);
  await control.selectOption(value);
 };
-const navigate=async(page,tab)=>{await click(page,tab);};
+const navigate=async(page,tab)=>{await page.locator('nav').getByRole('button',{name:tab,exact:true}).click();};
 const monthSelect=page=>page.locator('select').filter({has:page.locator('option[value="2026-12"]')}).first();
 const query=async(page,expected)=>{
  await navigate(page,'レポート');await click(page,'照会');
