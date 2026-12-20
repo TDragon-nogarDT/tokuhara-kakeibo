@@ -686,3 +686,71 @@ export function reconcileIncomeDeductions(summary,input){
   const listed=amounts.incomeTax+amounts.residentTax+amounts.social+amounts.other-amounts.adjustments;
   return {difference:summary.difference,listed,residual:summary.difference-listed,amounts};
 }
+
+// Local, read-only Japanese query grammar. Unrecognized questions fail closed.
+export function queryHouseholdReport({question,currentMonth,records,categories=[],master,selectedMonth,selectedMonthKnown=false}) {
+  const fail=error=>({error});
+  if(!reportMonthKey(currentMonth)||Number(currentMonth.slice(0,4))<1000)return fail('現在年月を確認できません。');
+  if(typeof question!=='string'||question.length>160)return fail('160文字以内で入力してください。');
+  const q=question.normalize('NFKC').trim().replace(/[?。！!]+$/u,'').trim();
+  const date=q.match(/^(今月|先月|今年|昨年|選択月|\d{4}年(?:\d{1,2}月)?|\d{4}-\d{2})(?:の)?\s*(.+)$/u);
+  if(!date)return fail('今月・先月・今年・昨年・選択月・年月のいずれかを先頭に指定してください。');
+  const [,period,body]=date;
+  let month=null,year=null;
+  if(period==='今月')month=currentMonth;
+  else if(period==='先月')month=reportPreviousMonth(currentMonth);
+  else if(period==='選択月')month=selectedMonth;
+  else if(period==='今年')year=currentMonth.slice(0,4);
+  else if(period==='昨年')year=String(Number(currentMonth.slice(0,4))-1);
+  else if(/^\d{4}年$/.test(period))year=period.slice(0,4);
+  else if(period.includes('年')){const m=period.match(/^(\d{4})年(\d{1,2})月$/);month=m&&m[1]+'-'+m[2].padStart(2,'0');}
+  else month=period;
+  if(year?(!/^\d{4}$/.test(year)||Number(year)<1000||year>currentMonth.slice(0,4)):(!reportMonthKey(month)||Number(month.slice(0,4))<1000||month>currentMonth))return fail('未来または無効な年月は照会できません。');
+  const months=year?Array.from({length:12},(_,i)=>year+'-'+String(i+1).padStart(2,'0')).filter(m=>m<=currentMonth):[month];
+  const cats=new Map(categories.filter(c=>typeof c?.id==='string'&&typeof c?.label==='string').map(c=>[c.label.normalize('NFKC'),c.id]));
+  const labels=new Map(categories.map(c=>[c.id,c.label]));
+  let subject=body.trim(),kind='sum',scope='all',category=null,merchant=null;
+  if(/^(?:共同変動費の)?カテゴリ別合計$/.test(subject))kind='categories';
+  else if(/^(?:共同変動費の)?高額支出$/.test(subject))kind='top';
+  else {
+    const metric=subject.match(/^(.+?)(?:の)?(はいくら(?:ですか)?|いくら(?:ですか)?|の合計|合計|の件数|件数)$/u);
+    if(!metric)return fail('対応する質問例から選んでください。');
+    subject=metric[1];kind=metric[2].includes('件数')?'count':'sum';
+    if(['共同変動費','変動費','支出','共同支出'].includes(subject)){
+      // "共同支出" is broader than variable spending, so do not assume.
+      if(subject==='共同支出')return fail('共同変動費・固定費・サブスクのいずれかを指定してください。');
+    }else if(subject==='特別支出')scope='special';
+    else if(subject==='通常支出')scope='regular';
+    else if(['固定費','サブスク','固定費・サブスク'].includes(subject)){scope=subject;if(kind==='count')return fail('固定費・サブスクは設定額の合計のみ対応しています。');}
+    else if(cats.has(subject)){scope='category';category=cats.get(subject);}
+    else {const match=subject.match(/^「([^「」]{1,80})」の支出$/u);if(!match)return fail('対応していない支出区分です。');scope='merchant';merchant=match[1];}
+  }
+  const fixed=['固定費','サブスク','固定費・サブスク'].includes(scope);
+  const label=fixed?scope+'（共同・月次設定額）':scope==='special'?'共同変動費・特別支出':scope==='regular'?'共同変動費・通常支出':scope==='category'?'共同変動費・'+labels.get(category):scope==='merchant'?'共同変動費・名称に「'+merchant+'」を含む':'共同変動費';
+  const missing=[],observed=[],rows=[],fixedAmounts=[];
+  for(const m of months){
+    const present=Object.prototype.hasOwnProperty.call(records||{},m);
+    const data=present?records[m]:null;
+    if(fixed){
+      const known=present||(m===selectedMonth&&selectedMonthKnown);
+      const r=buildFixedCostReport({master,records,month:m,currentMonth,selectedMonthKnown:known})?.current;
+      if(!r){missing.push(m);continue;}
+      fixedAmounts.push(scope==='固定費'?r.fixed:scope==='サブスク'?r.subscriptions:r.total);observed.push(m);continue;
+    }
+    const values=reportRows(data);
+    if(!values||!values.every(r=>reportDate(r.date,m))){missing.push(m);continue;}
+    observed.push(m);
+    for(const r of values){
+      if(r.isIncome||scope==='special'&&!r.special||scope==='regular'&&r.special||scope==='category'&&r.category!==category||scope==='merchant'&&!(typeof r.name==='string'&&r.name.normalize('NFKC').includes(merchant)))continue;
+      rows.push({name:typeof r.name==='string'&&r.name?r.name:'名称なし',date:r.date,total:r.total,category:labels.has(r.category)?r.category:null});
+    }
+  }
+  const total=observed.length?(fixed?fixedAmounts.reduce((a,b)=>a+b,0):reportSum(rows)):null;
+  if(total!==null&&!Number.isFinite(total))return fail('金額が集計可能な範囲を超えています。');
+  const breakdown=new Map();
+  if(kind==='categories')for(const row of rows){const key=row.category;breakdown.set(key,(breakdown.get(key)||0)+row.total);}
+  if([...breakdown.values()].some(v=>!Number.isFinite(v)))return fail('金額が集計可能な範囲を超えています。');
+  return {kind,label,months,observed,missing,total,count:observed.length&&!fixed?rows.length:null,
+    breakdown:[...breakdown].map(([key,total])=>({label:labels.get(key)||'未分類',total})).sort((a,b)=>b.total-a.total),
+    top:kind==='top'?rows.filter(r=>r.total>0).sort((a,b)=>b.total-a.total||a.date.localeCompare(b.date)).slice(0,5):[]};
+}

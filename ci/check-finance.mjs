@@ -228,3 +228,54 @@ for(const value of ['住宅ローンの参考値','賃貸継続','住宅購入',
 setLife('物件価格','1300000');assert(!lifeText().includes('期間終了時の現金残高'));
 assert(html.includes('d==="lifeplan"&&u.jsx(TkLifePlan,{events:propLifeEvents||[]})'));
 console.log('PASS: actual life-plan UI handlers, missing-value error, explicit assumptions, selected life event, calculation, invalidation on edit');
+
+// Local query: deliberately limited grammar, read-only registered entries.
+const {queryHouseholdReport}=await load('finance-core.mjs');
+const qcategories=[{id:'food',label:'食費'},{id:'daily',label:'日用品'}];
+const qrecords={
+ '2026-11':{variableExpenses:[
+ {name:'スーパーA',date:'2026-11-01',total:1000,category:'food'},
+ {name:'スーパーA 返金',date:'2026-11-02',total:-100,category:'food'},
+ {name:'収入',date:'2026-11-03',total:9000,category:'food',isIncome:true},
+ {name:'家電',date:'2026-11-04',total:3000,category:'daily',special:true}],
+ _masterSnapshot:{fixedExpenses:[{id:'f',total:100}],subscriptions:[{id:'s',total:200}]},fixedOverrides:{f:{total:150}}},
+ '2026-12':{variableExpenses:[]},
+ '2026-10':{variableExpenses:[{date:'2026-11-01',total:1000}]}
+};
+const qargs={currentMonth:'2026-12',records:qrecords,categories:qcategories,master:{fixedExpenses:[{id:'f',total:500}],subscriptions:[]},selectedMonth:'2026-12',selectedMonthKnown:true};
+const qask=(question,extra={})=>queryHouseholdReport({...qargs,...extra,question});
+const qsnap=JSON.stringify(qargs);
+assert.equal(qask('先月の食費はいくら？').total,900);
+assert.equal(qask('２０２６年１１月の食費の件数').count,2);
+assert.equal(qask('先月の「スーパー」の支出はいくら？').total,900);
+assert.equal(qask('先月の通常支出はいくら').total,900);
+assert.equal(qask('先月の特別支出はいくら').total,3000);
+assert.equal(qask('先月の支出件数').count,3);
+assert.equal(qask('今月の共同変動費はいくら？').total,0);
+assert.equal(qask('2026-10の共同変動費の合計').total,null);
+assert.equal(qask('選択月の共同変動費はいくら？').total,0);
+assert.equal(qask('先月の固定費・サブスクはいくら？').total,350);
+assert.equal(qask('今月の固定費はいくら？').total,500);
+assert.equal(qask('今月の固定費はいくら？',{records:{},selectedMonthKnown:false}).total,null);
+const qyear=qask('今年のカテゴリ別合計');
+assert.equal(qyear.total,3900);assert.equal(qyear.observed.length,2);assert.equal(qyear.missing.length,10);
+assert.deepEqual(qyear.breakdown,[{label:'日用品',total:3000},{label:'食費',total:900}]);
+assert.deepEqual(qask('今年の高額支出').top.map(r=>r.total),[3000,1000]);
+assert.deepEqual(qask('先月の共同変動費はいくら',{currentMonth:'2027-01'}).months,['2026-12']);
+for(const invalid of ['今月の共同支出はいくら','今月の個人費はいくら','2027年の支出合計','2026年13月の食費合計','今月の食費と外食はいくら','今月の固定費の件数','何を節約すればよい？'])assert(qask(invalid).error,invalid);
+assert.equal(JSON.stringify(qargs),qsnap);
+let queryCursor=0;const queryState=[];
+const queryCtx=vm.createContext({A:{useState(init){const i=queryCursor++;if(!(i in queryState))queryState[i]=init;return[queryState[i],v=>{queryState[i]=v}]}},u:{jsx:lifeJsx,jsxs:lifeJsx},h:{},_e:x=>x,jt:()=>'',se:v=>'¥'+v,eN:()=>qargs.currentMonth,hn:qcategories,queryHouseholdReport,qargs});
+vm.runInContext(html.slice(html.indexOf('function TkLocalQuery('),html.indexOf('function Ode(')),queryCtx);
+const qrender=()=>{queryCursor=0;return lifeFlatten(vm.runInContext('TkLocalQuery(qargs)',queryCtx))};
+const qtext=()=>JSON.stringify(qrender());
+qrender().find(r=>r.tag==='input').props.onChange({target:{value:'先月の食費はいくら？'}});
+qrender().find(r=>r.tag==='form').props.onSubmit({preventDefault(){}});
+assert(qtext().includes('¥900'));assert(qtext().includes('共同変動費・食費'));
+qrender().find(r=>r.tag==='input').props.onChange({target:{value:'今年のカテゴリ別合計'}});
+assert(!qtext().includes('¥900'));
+qrender().find(r=>r.tag==='form').props.onSubmit({preventDefault(){}});
+assert(qtext().includes('¥3900'));assert(qtext().includes('未取得・不正月'));
+queryCtx.qargs.loading=true;assert(!qtext().includes('¥3900'));assert(qtext().includes('データ取得中'));
+assert(html.includes('viewMode==="query"?u.jsx(TkLocalQuery,{records,loading:reportLoading,master:propMaster,selectedMonth:propMonth,selectedMonthKnown})'));
+console.log('PASS: local query grammar, coverage, fixed settings, income/negative amounts, no mutations, actual form and stale result handling');
