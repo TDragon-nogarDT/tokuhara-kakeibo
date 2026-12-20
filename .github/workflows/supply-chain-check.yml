@@ -135,3 +135,10 @@ jobs:
           set -euo pipefail
           CHROME="$(command -v google-chrome || command -v chromium)"
           node ci/check-integrated-ui-browser.mjs /tmp/kakeibo-staging-test/public "$RUNNER_TEMP/release-browser/node_modules/playwright-core/index.mjs" "$CHROME"
+
+      - name: Test whole app navigation, verified CSV save and report refresh (synthetic data)
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          CHROME="$(command -v google-chrome || command -v chromium)"
+          node ci/check-app-flow-browser.mjs /tmp/kakeibo-staging-test/public "$RUNNER_TEMP/release-browser/node_modules/playwright-core/index.mjs" "$CHROME"
