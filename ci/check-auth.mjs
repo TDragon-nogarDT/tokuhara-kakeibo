@@ -9,7 +9,7 @@ const html=fs.readFileSync(file,'utf8');
 const {cacheKeyForAuth,clearSensitiveCache}=await import(pathToFileURL(path.resolve(path.dirname(file),'local-cache.mjs')).href);
 const {createAuthSession}=await import(pathToFileURL(path.resolve(path.dirname(file),'auth-session.mjs')).href);
 assert.equal(html.split('import { createAuthSession } from "./auth-session.mjs";').length,2);
-assert.equal(html.split('import { tkValidateAiFile, tkAiCategoryMap } from "./ai-integrity.mjs";').length,2);
+assert.equal(html.split('import { tkValidateAiFile, tkAiCategoryMap, tkAiFileMediaType, tkAiReadErrorMessage } from "./ai-integrity.mjs";').length,2);
 assert(!html.includes('function tkValidateAiFile(')&&!html.includes('function tkAiCategoryMap('));
 const {tkValidateAiFile,tkAiCategoryMap}=await import(pathToFileURL(path.resolve(path.dirname(file),'ai-integrity.mjs')).href);
 const staging=/window\.APP_VERSION="[^"]+-STAGING"/.test(html);
@@ -49,7 +49,7 @@ assert.equal(calls.length,1,'AI network entry point must remain centralized');
 assert.equal([...html.matchAll(/await tkAiRequest\(/g)].length,5,'AI feature count changed; review');
 assert(source.includes('const headers=await getAiHeaders();')&&source.includes('fetch(AI_PROXY_URL,{method:"POST",headers,'));
 assert.equal([...html.matchAll(/await qh\("店名と品目名をAIに送信してカテゴリを提案します。"/g)].length,2);
-assert.equal([...html.matchAll(/tkValidateAiFile\(file\)\}catch/g)].length,2);
+assert.equal([...html.matchAll(/tkValidateAiFile\(file\);mediaType=await tkAiFileMediaType\(file\)\}catch/g)].length,2);
 const sessionSource=extract('// Authentication boundary:','function tkWriteBaselineKey(key)');
 const validReply={type:'message',content:[{type:'text',text:'synthetic response'}],stop_reason:'end_turn'};
 function aiSetup({enabled=true,switchAt=null,reply=validReply,status=200,missingApp=false}={}){
