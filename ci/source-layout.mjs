@@ -6,8 +6,8 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-const filename=(i,kind)=>String(i).padStart(3,'0')+(kind==='markup'?'-markup.txt':kind==='module'?'-script.mjs':'-script.js');
-const kinds=new Set(['markup','module','classic']);
+const filename=(i,kind)=>String(i).padStart(3,'0')+(kind==='markup'?'-markup.txt':kind==='module'?'-script.mjs':kind==='importmap'?'-importmap.json':'-script.js');
+const kinds=new Set(['markup','module','classic','importmap']);
 export function partition(bytes){
  const html=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
  assert(Buffer.from(html).equals(bytes),'UTF-8 roundtrip failed');
@@ -17,11 +17,11 @@ export function partition(bytes){
  const push=(kind,value)=>parts.push({kind,bytes:Buffer.from(value,'utf8')});
  let pos=0;
  for(const m of matches){
-  assert(['',' type="module"',' type="module" crossorigin'].includes(m[1]),'Unknown script attributes; manual review required');
+  assert(['',' type="module"',' type="module" crossorigin',' type="importmap"'].includes(m[1]),'Unknown script attributes; manual review required');
   const start=m.index+m[0].indexOf('>')+1,end=start+m[2].length;
   assert(start>=pos&&html.slice(start,end)===m[2],'Script boundary mismatch');
   push('markup',html.slice(pos,start));
-  push(m[1].includes('module')?'module':'classic',m[2]);
+  push(m[1]===' type="importmap"'?'importmap':m[1].includes('module')?'module':'classic',m[2]);
   pos=end;
  }
  push('markup',html.slice(pos));

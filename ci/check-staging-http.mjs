@@ -15,6 +15,7 @@ assert.equal(m.origin,stagingOrigin);
 assert.equal(m.commit,commit);
 assert.deepEqual(Object.keys(m.files).sort(),[...publicFiles].sort());
 fs.mkdirSync(out);
+let version=null,versioned=false;
 for(const name of [...publicFiles,'']){
  const url=stagingOrigin+'/'+name;
  const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000),headers:{'Cache-Control':'no-cache'}});
@@ -27,7 +28,21 @@ for(const name of [...publicFiles,'']){
  const bytes=Buffer.from(await response.arrayBuffer());
  assert(bytes.length<5000000);
  assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),m.files[name||'index.html'],name+' byte mismatch');
+ if(name==='index.html'){const html=bytes.toString('utf8');version=html.match(/window\.APP_VERSION="([^"]+)"/)?.[1];versioned=html.includes('<script type="importmap">');}
  if(name)fs.writeFileSync(path.join(out,name),bytes,{flag:'wx'});
  console.log('PASS: '+(name||'/')+' | '+type+' | '+cache);
+}
+if(versioned){
+ assert(/^v[0-9][0-9A-Za-z.-]*-STAGING$/.test(version||''),'Invalid staging release version');
+ for(const name of publicFiles.filter(n=>n.endsWith('.mjs'))){
+  const response=await fetch(stagingOrigin+'/'+name+'?v='+version,{redirect:'error',signal:AbortSignal.timeout(20000),headers:{'Cache-Control':'no-cache'}});
+  assert.equal(response.status,200,name);
+  assert(/^(text|application)\/javascript\b/i.test(response.headers.get('content-type')||''),name+' versioned MIME');
+  assert(/\bno-store\b/i.test(response.headers.get('cache-control')||''),name+' versioned cache policy');
+  const bytes=Buffer.from(await response.arrayBuffer());
+  assert(bytes.length<5000000);
+  assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),m.files[name],name+' versioned byte mismatch');
+ }
+ console.log('PASS: every exact versioned module URL matches the reviewed release');
 }
 console.log('PASS: all '+publicFiles.length+' public files and root SHA-256/MIME; '+(legacy?'named files no-store; legacy root policy separately reported':'all URLs no-store'));

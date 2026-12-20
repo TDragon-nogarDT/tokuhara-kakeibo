@@ -17,7 +17,8 @@ try{
    for(const [i,m] of scripts.entries()){
     if(/\bsrc\s*=/.test(m[1]))continue;
     const f=path.join(temp,name+'-'+i+(m[1].includes('module')?'.mjs':'.js'));
-    fs.writeFileSync(f,m[2]);execFileSync(process.execPath,['--check',f],{stdio:'inherit'});
+    if(m[1]===' type="importmap"')JSON.parse(m[2]);
+    else{fs.writeFileSync(f,m[2]);execFileSync(process.execPath,['--check',f],{stdio:'inherit'});}
     if(name==='index.html')assert(s.includes("'sha256-"+crypto.createHash('sha256').update(m[2]).digest('base64')+"'"),'CSP hash mismatch');
    }
   }
