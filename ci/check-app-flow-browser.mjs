@@ -26,6 +26,8 @@ replaceOnce(harness.slice(authStart,authEnd),'function ac(){return {db:synthetic
 replaceOnce(harness.slice(start,end),'const Yue={projectId:"synthetic-only",databaseURL:location.origin+"/synthetic-db"}');
 replaceOnce('Rce(F.auth,re=>','syntheticObserve(F.auth,re=>');
 replaceOnce('readSnapshot:(db,key)=>_O(ic(db,S0(key)))','readSnapshot:(db,key)=>syntheticSnapshot(key)');
+replaceOnce('const snapshot=await _O(dest);','const snapshot=await syntheticSnapshot(__tkAddonKey);');
+replaceOnce('const dest=ic(db,S0(__tkAddonKey));','const dest=null; /* synthetic bridge read only */');
 replaceOnce('Sle(ic(F.db,S0(pr(month))),snapshot=>','syntheticSubscribe(pr(month),snapshot=>');
 replaceOnce('tkOneSyncRuntime.start();','/* Background backup is independently tested; deliberately not started here. */');
 // Substitute only the runtime interface: the actual root notice and direct modal route are exercised.
@@ -42,7 +44,7 @@ harness=`
 if(location.hostname!=="127.0.0.1")throw Error("Synthetic test is loopback only");
 window.APP_VERSION="synthetic-whole-app";
 const syntheticDb={};
-const syntheticAuth={currentUser:{uid:"synthetic-only",email:"tocchan@example.invalid",getIdToken:async()=>"synthetic-only"}};
+const syntheticAuth={authStateReady:async()=>{},currentUser:{uid:"synthetic-only",email:"tocchan@example.invalid",getIdToken:async()=>"synthetic-only"}};
 window.__tokuharaAppCheckInternal={getToken:async()=>({token:"synthetic-only"})};
 function syntheticObserve(auth,callback){let active=true;queueMicrotask(()=>{if(active)callback(auth.currentUser)});return()=>{active=false};}
 async function syntheticSnapshot(key){
@@ -68,15 +70,16 @@ const styles=[...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)].map(m=
 const documentHtml='<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+styles+'<body><div id="root"></div><script type="module" src="/harness.mjs"></script></body></html>';
 let records,revisions,writes,rejected,reads;
 function reset(){
- records=new Map(Object.entries(fixture.data));revisions=new Map();writes=[];rejected=[];reads=[];
+ records=new Map(Object.entries(fixture.data));records.set('tokuhara-asset-master-v1',JSON.stringify({...fixture.assets,setupComplete:true}));revisions=new Map();writes=[];rejected=[];reads=[];
 }
 reset();
 const etag=key=>'"synthetic-'+(revisions.get(key)||0)+'"';
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://127.0.0.1');
  const reply=(code,body,headers={})=>{res.writeHead(code,{'Cache-Control':'no-store',...headers});res.end(body);};
+ if(req.method==='GET'&&url.pathname==='/nextphase.html'&&url.search==='?embedded=1')return reply(200,fs.readFileSync(path.join(root,'nextphase.html')),{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"});
  if(req.method==='GET'&&!url.search){
-  if(url.pathname==='/')return reply(200,documentHtml,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'"});
+  if(url.pathname==='/')return reply(200,documentHtml,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"});
   if(url.pathname==='/harness.mjs')return reply(200,harness,{'Content-Type':'text/javascript; charset=utf-8'});
   if(modules.has(url.pathname))return reply(200,fs.readFileSync(path.join(root,url.pathname.slice(1))),{'Content-Type':'text/javascript; charset=utf-8'});
  }
@@ -126,7 +129,8 @@ try{
    const req=route.request(),url=new URL(req.url());
    const asset=url.origin===origin&&req.method()==='GET'&&!url.search&&(url.pathname==='/'||url.pathname==='/harness.mjs'||modules.has(url.pathname));
    const synthetic=url.origin===origin&&url.pathname.startsWith(dbPrefix)&&url.search==='?auth=synthetic-only'&&['GET','PUT'].includes(req.method());
-   if(asset||synthetic)return route.continue();
+   const addon=url.origin===origin&&req.method()==='GET'&&url.pathname==='/nextphase.html'&&url.search==='?embedded=1';
+   if(asset||synthetic||addon)return route.continue();
    if(url.origin!==origin)blocked.push(url.origin);
    return route.abort('blockedbyclient');
   });
@@ -145,13 +149,35 @@ try{
    await page.evaluate(()=>window.syntheticBackupAlert(null));await alertButton.waitFor({state:'hidden'});
    assert.equal(writes.length,0,'notice must not write household data');
    await navigate(page,'共同費');await visible(page,'検証用共同費',true);await visible(page,'検証用個人立替',true);
+   await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).waitFor({state:'visible'});
+   const rowAction=page.getByRole('button',{name:'検証用共同費の操作',exact:true});await rowAction.click();
+   await visible(page,'編集',true);await visible(page,'削除',true);await rowAction.click();
    await click(page,'🏠 固定費');await visible(page,'検証用固定費',true);
+   await page.getByRole('button',{name:'＋ 項目を追加',exact:true}).waitFor({state:'visible'});
    await click(page,'💳 変動費');
-   await navigate(page,'個人費');await visible(page,'検証用個人費',true);await visible(page,'検証用定期費',true);
+   await navigate(page,'個人費');await visible(page,'検証用個人費',true);await visible(page,'検証用定期費',true);await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).waitFor({state:'visible'});
    await navigate(page,'管理');await visible(page,'振込管理');
    await navigate(page,'レポート');await visible(page,'家族全体の収支');await visible(page,'¥214,700',true);
    await click(page,'年間');await visible(page,'2026年 家族全体の収支');await visible(page,'比較可能 1 / 12 ヶ月');await visible(page,'¥214,700',true);
+   await visible(page,'給与・賞与の年収（支給年基準）');
    await click(page,'月次');await visible(page,'家族全体の収支');
+   await click(page,'資産');await visible(page,'純資産 12か月推移');await visible(page,'¥42,000',true);
+   await click(page,'資産の残高入力・設定を開く');await visible(page,'残高を保存',true);await visible(page,'検証用預金',true);
+   await click(page,'📊 年収');await visible(page,'2026年 家族全体の収支');await click(page,'この年の年収を集計する');await visible(page,'給与・賞与の控除差額分析');
+   await navigate(page,'管理');await click(page,'🧾 立替・寄附');
+   const iframe=page.locator('#tokuhara-nextphase-frame'),frame=page.frameLocator('#tokuhara-nextphase-frame');
+   await frame.getByText('立替・会社精算管理',{exact:true}).waitFor({state:'visible'});
+   await frame.getByRole('button',{name:'🏡 ふるさと納税',exact:true}).click();
+   const municipality=frame.locator('input[name="municipality"]');
+   await municipality.fill('入力途中テスト');
+   const themeBefore=await frame.locator('html').getAttribute('data-theme');
+   await page.getByRole('button',{name:'テーマ切替',exact:true}).first().click();
+   await frame.locator('html[data-theme="'+(themeBefore==='light'?'dark':'light')+'"]').waitFor();
+   assert.equal(await municipality.inputValue(),'入力途中テスト','theme switch retains draft');
+   await page.waitForFunction(()=>{const f=document.querySelector('#tokuhara-nextphase-frame');return f&&f.clientHeight>=f.contentDocument.body.getBoundingClientRect().height-2});
+   assert.equal(await frame.locator('button[data-tab="donations"]').getAttribute('aria-pressed'),'true');
+   assert.equal(writes.length,0,'report navigation, theme and inspection must not write');
+   console.log('PASS: unified actions, assets and annual report navigation, add-on theme and responsive height '+width);
    await query(page,'¥3,800');
    console.log('PASS: root navigation, personal and fixed records, actual report query '+width);
    await navigate(page,'共同費');await click(page,'明細CSV取込（共同変動費）');
