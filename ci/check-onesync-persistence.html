@@ -44,6 +44,8 @@ try{
   check(history.recent.find(x=>x.slot==='2026-12-16').status==='review'&&history.recent.find(x=>x.slot==='2026-12-15').status==='claimed','review and interruption');
   check(history.recent.find(x=>x.slot==='2026-12-18').status==='not-attempted'&&history.recent.find(x=>x.slot==='2026-12-17').status==='not-attempted','other scopes hidden');
   check(history.distinctCount===2&&history.cloudSync==='unverified'&&captures===1&&await count()===2,'read-only history/no cloud claim');
+  const latest=await make().verifyLatest();
+  check(latest.slot==='2026-12-20'&&latest.status==='matched'&&latest.cloudSync==='unverified'&&captures===1&&await count()===2,'exact latest encrypted file read-only hash check');
   check(JSON.stringify(await store.getHistory('2026-12-19','2026-12-19'))===JSON.stringify([{slot:'2026-12-19',status:'local-verified'}]),'bounded metadata-only history');
   other.close();otherUser.close();
   store.close();

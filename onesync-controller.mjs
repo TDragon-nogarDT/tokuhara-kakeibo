@@ -69,6 +69,31 @@ export function createOneSyncController({getScope,assertSession,isActive,getSnap
     return summarizeBackupHistory(today,rows);
    });
   },
+  // Explicit read-only check of the ONE exact file corresponding to the latest verified journal.
+  // No directory enumeration, file creation, decryption, key export or cloud access.
+  async verifyLatest(){
+   return useStore(async s=>{
+    const setup=await s.getSetup(),slot=await s.getLastVerified();guard();
+    if(!setup||!slot)return {slot:null,status:'no-record',cloudSync:'unverified'};
+    const result=status=>({slot,status,cloudSync:'unverified'});
+    const job=await s.getJob(slot);guard();
+    const id=job?.ticket?.id,expected=job?.ticket?.sha256;
+    if(job?.status!=='local-verified'||typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)||typeof expected!=='string'||!/^[0-9a-f]{64}$/.test(expected))return result('unavailable');
+    const handle=setup.handle;
+    try{
+     localFolderDestination(handle);
+     const permission=await handle.queryPermission({mode:'readwrite'});guard();
+     if(permission!=='granted')return result('permission-required');
+     const entry=await handle.getFileHandle('tk-kakeibo-'+id+'.tkb',{create:false});guard();
+     const file=await entry.getFile();guard();
+     if(!Number.isSafeInteger(file.size)||file.size<=0||file.size>ONESYNC_FREE_MAX_BYTES)return result('mismatch');
+     const bytes=await file.arrayBuffer();guard();
+     if(bytes.byteLength!==file.size)return result('mismatch');
+     const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');guard();
+     return result(hash===expected?'matched':'mismatch');
+    }catch(err){guard();return result(err?.name==='NotFoundError'?'missing':err?.name==='NotAllowedError'?'permission-required':'unavailable')}
+   });
+  },
   async setEnabled(enabled){
    guard();check(typeof enabled==='boolean','INVALID_ENABLED');return useStore(async s=>{guard();check(await s.setEnabled(enabled),'SETUP_REQUIRED');return {enabled}});
   },
