@@ -1,0 +1,144 @@
+{
+  "schema": 1,
+  "version": "v2026.12.20.INTEGRATED-RC9",
+  "approvedForDeployment": false,
+  "sourceTestedCommit": "2211707286ccc07a850e2139d1a08a24a329815c",
+  "sourceTestedWorkflowRun": 50567938958,
+  "baseMainCommit": "44f9cc2c28efe221102120eceb8ff560850c16e3",
+  "previousStagingCommit": "c3698d6fcb0f7b3b8a51ed60c08d7b3704b5ea19",
+  "previousStagingWorkflowBlob": "69e20229bbfcc44f6eb4d7ec51a7187d8fd71a13",
+  "publicFiles": [
+    {
+      "path": "index.html",
+      "bytes": 1702526,
+      "sha256": "896d825673dbb865ecf1cb686d3f3d11a1f1d5545419708a48b13bed4c7eecfa",
+      "gitBlob": "7fc29a4061bd94cb93bdccac967e016217137367"
+    },
+    {
+      "path": "sw.js",
+      "bytes": 2354,
+      "sha256": "8dd249626266fdc581512d5c12751076e38ced922422f5512e5d3b9fc8060d2a",
+      "gitBlob": "b0ba6fa8903c8b5b0e2f229a9cddff3bb7551e34"
+    },
+    {
+      "path": "finance-core.mjs",
+      "bytes": 38687,
+      "sha256": "ea2558b9ca561007e1ab0e8347c818977920238e3bcda442250c7e88020a3d86",
+      "gitBlob": "0e75a17acd2692fa391cb8e31e156f309ebac77a"
+    },
+    {
+      "path": "asset-phase2b.mjs",
+      "bytes": 12735,
+      "sha256": "2e2396f95d6ff556e35838c0028bfcb16f5a1d63b68ff7c90c268afa883996df",
+      "gitBlob": "b47fd915a7b05f354761fc37a90c9a2ad69e2dca"
+    },
+    {
+      "path": "month-integrity.mjs",
+      "bytes": 7760,
+      "sha256": "cc95a48bc8efa5ed0f1cd3c390ed8f16cfade238b61dd4cc9fc7483794b3d1fd",
+      "gitBlob": "30ae8fe67a7337d52c18e27d0de8c93362bbc320"
+    },
+    {
+      "path": "receipt-integrity.mjs",
+      "bytes": 2891,
+      "sha256": "d41c63264fd9175a14ed9cc2a6a861aac3b21af1ffed1d6b8ecf1600c5aa2e22",
+      "gitBlob": "9394d69a2c62807764dadd6d1401cbd23afc5bb4"
+    },
+    {
+      "path": "split-integrity.mjs",
+      "bytes": 7420,
+      "sha256": "3dcd60796e1d937feb40d3e50f518b59141cf0f15c3c6af1e150aaa527ec023e",
+      "gitBlob": "8302e7bc62ba0971d6959f950f9158140904c503"
+    },
+    {
+      "path": "ai-integrity.mjs",
+      "bytes": 844,
+      "sha256": "e3cb93d336ec8e6cb67fd0d6874e3fd73d77fa5f2bdbee06f4149efd6dec0355",
+      "gitBlob": "24ac57a38f15fa2f9c3612093f0260ca334aab93"
+    },
+    {
+      "path": "export-calendar.mjs",
+      "bytes": 7297,
+      "sha256": "03d59fcab70f1c4a4fcc3bbb13932bb509bec449162407f093987d1f0ae19f4e",
+      "gitBlob": "53bd6ee65874b973900f50abe2924b3ac2310ba9"
+    },
+    {
+      "path": "backup-integrity.mjs",
+      "bytes": 2763,
+      "sha256": "7b1c56e425389d3608fd457ab941d954b77a955001263d3c44059b69399bd36b",
+      "gitBlob": "7abd95e34f0eac22efb6ace215ef5c92d7ce6660"
+    },
+    {
+      "path": "personal-recurring.mjs",
+      "bytes": 697,
+      "sha256": "46b75d1e3db5d190e6fc7e0abe8e05f1cedb7294d018e53ac46694d174efe29b",
+      "gitBlob": "bf63c04be5aff66b5a00182d238dfaa0a298ece7"
+    },
+    {
+      "path": "auth-session.mjs",
+      "bytes": 838,
+      "sha256": "e0265f045ba69b6cababdcbcdcc9b605f7b43ed7d433fc46621251633f05457a",
+      "gitBlob": "27aa3c7fd031438ac23761154a84547f6f10a8c0"
+    },
+    {
+      "path": "local-cache.mjs",
+      "bytes": 1258,
+      "sha256": "4bd9b75f84832ff0337c6cf0a137b5b7ac49868fdd42780b759ed565b9bd61b6",
+      "gitBlob": "dac337e6995a60e68554c22306936cad0e657a94"
+    },
+    {
+      "path": "cloud-read.mjs",
+      "bytes": 2180,
+      "sha256": "e14eb0850775f2d6308a0b116e5c9b713b9011a85f647f0b62ff97f9d0343f72",
+      "gitBlob": "b736c15aae070ba31db07d70050351401e0887d2"
+    },
+    {
+      "path": "cloud-save.mjs",
+      "bytes": 2450,
+      "sha256": "fd9d6ac00a5d1207425c4dcc9fbcbe6625b7417e81bd07afd0ed5b5878c9e878",
+      "gitBlob": "e537b1c061aef326ffbc6e8985045500a16c482c"
+    },
+    {
+      "path": "month-cas.mjs",
+      "bytes": 5795,
+      "sha256": "01673c5d2621ea818e66b5e1bfb415f5223e6f484acdf5e011a572c14c5a9901",
+      "gitBlob": "639ace9755b2086a3ef3569b52da5d9fc3e648d4"
+    },
+    {
+      "path": "backup-transport.mjs",
+      "bytes": 5264,
+      "sha256": "0adef887c49e8d110ebdcf2f8a5098ad6bba9fd531d121c45cd302df6934665d",
+      "gitBlob": "05377ecc7df677470ba24ef420bc173ce96b77ad"
+    },
+    {
+      "path": "onesync-crypto.mjs",
+      "bytes": 9187,
+      "sha256": "33be338ad1631a3147950df0c3a492f32556f5dc201cde0d7872a309f70f3b5a",
+      "gitBlob": "225501105905bf1f6866799added2571b0bce07f"
+    },
+    {
+      "path": "onesync-store.mjs",
+      "bytes": 4190,
+      "sha256": "ed53a87ae48be89bb2a40353c752d6d03e01cfb7a8dbcd35ad8582223027ded7",
+      "gitBlob": "1a0eacc3892edb83e8cad9630736ef8057231867"
+    },
+    {
+      "path": "onesync-controller.mjs",
+      "bytes": 5634,
+      "sha256": "cc68909ddbef65e595c3722177e11b8093825607ce75244989c03e1eb9e8a694",
+      "gitBlob": "f5e97659f9da319f6591c5239e3f7b6788caf697"
+    },
+    {
+      "path": "onesync-panel.mjs",
+      "bytes": 11079,
+      "sha256": "c0450d92d43ea612837345c0abf6f1a795588d81da808cd2b1717aadb03bee99",
+      "gitBlob": "a208da012e2752f5802b1033c39e6747e1abdae2"
+    },
+    {
+      "path": "nextphase.html",
+      "bytes": 64782,
+      "sha256": "53f8d87a79ed451a4225b02f8c713f18426b87ebc8e5382eeb7a89f9f4c7ce0c",
+      "gitBlob": "d4969026c0a055f2a5c1ec70da70ae6be11796b0"
+    }
+  ]
+}

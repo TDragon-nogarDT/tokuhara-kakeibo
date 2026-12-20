@@ -1,0 +1,171 @@
+// Whole-app acceptance: actual root, route state, reporting, and verified save.
+// Test HTML is generated in memory only. No Firebase SDK session, real accounts,
+// public deployment, production data or external network. Every write is scoped
+// to a disposable, in-memory, synthetic December record and notification stamp.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import {execFileSync} from 'node:child_process';
+import {pathToFileURL} from 'node:url';
+import {syntheticAcceptance} from './synthetic-acceptance.mjs';
+import {publicModules} from './public-files.mjs';
+
+const [root='.',driver,chrome]=process.argv.slice(2);
+const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+let harness=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].find(m=>m[2].includes('function xde(')&&m[2].includes('function TkLocalQuery('))?.[2];
+assert(harness,'Missing bundled app root');
+function replaceOnce(before,after){
+ assert(harness.split(before).length===2,'Review test adapter anchor: '+before);
+ harness=harness.replace(before,()=>after);
+}
+const start=harness.indexOf('const Yue='),end=harness.indexOf(',K$=',start),authStart=harness.indexOf('function ac(){',end),authEnd=harness.indexOf('\nconst AI_PROXY_URL=',authStart);
+assert(start>=0&&end>start&&authStart>end&&authEnd>authStart,'Review test adapter boundaries');
+replaceOnce(harness.slice(authStart,authEnd),'function ac(){return {db:syntheticDb,auth:syntheticAuth}}');
+replaceOnce(harness.slice(start,end),'const Yue={projectId:"synthetic-only",databaseURL:location.origin+"/synthetic-db"}');
+replaceOnce('Rce(F.auth,re=>','syntheticObserve(F.auth,re=>');
+replaceOnce('readSnapshot:(db,key)=>_O(ic(db,S0(key)))','readSnapshot:(db,key)=>syntheticSnapshot(key)');
+replaceOnce('Sle(ic(F.db,S0(pr(month))),snapshot=>','syntheticSubscribe(pr(month),snapshot=>');
+replaceOnce('tkOneSyncRuntime.start();','/* Background backup is independently tested; deliberately not started here. */');
+replaceOnce('t&&Notification.permission==="default"&&Notification.requestPermission()','/* No OS permission prompts in this synthetic test. */');
+const ai=harness.match(/const AI_PROXY_URL="[^"]+";/g);
+assert.equal(ai?.length,1);replaceOnce(ai[0],'const AI_PROXY_URL=location.origin+"/ai-forbidden";');
+harness=`
+if(location.hostname!=="127.0.0.1")throw Error("Synthetic test is loopback only");
+window.APP_VERSION="synthetic-whole-app";
+const syntheticDb={};
+const syntheticAuth={currentUser:{uid:"synthetic-only",email:"tocchan@example.invalid",getIdToken:async()=>"synthetic-only"}};
+window.__tokuharaAppCheckInternal={getToken:async()=>({token:"synthetic-only"})};
+function syntheticObserve(auth,callback){let active=true;queueMicrotask(()=>{if(active)callback(auth.currentUser)});return()=>{active=false};}
+async function syntheticSnapshot(key){
+ const response=await fetch(tkCloudPathUrl(key,"synthetic-only"),{headers:{"X-Firebase-AppCheck":"synthetic-only"},cache:"no-store"});
+ if(!response.ok)throw Error("Synthetic read rejected");
+ const raw=await response.json();return {exists:()=>raw!==null,val:()=>raw};
+}
+function syntheticSubscribe(key,callback){let active=true;syntheticSnapshot(key).then(s=>{if(active)callback(s)});return()=>{active=false};}
+`+harness;
+const temp=fs.mkdtempSync(path.join(os.tmpdir(),'kakeibo-root-'));
+try{
+ const file=path.join(temp,'harness.mjs');fs.writeFileSync(file,harness);
+ execFileSync(process.execPath,['--check',file],{stdio:'inherit'});
+}finally{fs.rmSync(temp,{recursive:true,force:true});}
+console.log('PASS: whole app module and isolated authentication/storage adapter syntax');
+if(!driver)process.exit(0);
+
+const {chromium}=await import(pathToFileURL(driver).href);
+const fixture=syntheticAcceptance(),monthKey='tokuhara-month-'+fixture.month+'-v2',priorKey='tokuhara-month-'+fixture.prior+'-v2';
+const dbPrefix='/synthetic-db/households/tokuhara_family_v1/data/';
+const modules=new Set(publicModules.map(n=>'/'+n));
+const styles=[...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)].map(m=>'<style>'+m[1]+'</style>').join('');
+const documentHtml='<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+styles+'<body><div id="root"></div><script type="module" src="/harness.mjs"></script></body></html>';
+let records,revisions,writes,rejected,reads;
+function reset(){
+ records=new Map(Object.entries(fixture.data));revisions=new Map();writes=[];rejected=[];reads=[];
+}
+reset();
+const etag=key=>'"synthetic-'+(revisions.get(key)||0)+'"';
+const server=http.createServer(async(req,res)=>{
+ const url=new URL(req.url,'http://127.0.0.1');
+ const reply=(code,body,headers={})=>{res.writeHead(code,{'Cache-Control':'no-store',...headers});res.end(body);};
+ if(req.method==='GET'&&!url.search){
+  if(url.pathname==='/')return reply(200,documentHtml,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'"});
+  if(url.pathname==='/harness.mjs')return reply(200,harness,{'Content-Type':'text/javascript; charset=utf-8'});
+  if(modules.has(url.pathname))return reply(200,fs.readFileSync(path.join(root,url.pathname.slice(1))),{'Content-Type':'text/javascript; charset=utf-8'});
+ }
+ const key=url.pathname.startsWith(dbPrefix)&&url.pathname.endsWith('.json')?decodeURIComponent(url.pathname.slice(dbPrefix.length,-5)):null;
+ if(!key||!/^[-a-zA-Z0-9_]+$/.test(key)||url.search!=='?auth=synthetic-only'||req.headers['x-firebase-appcheck']!=='synthetic-only'){
+  rejected.push([req.method,url.pathname]);return reply(403,'forbidden');
+ }
+ const current=()=>JSON.stringify(records.get(key)??null);
+ const headers={'Content-Type':'application/json',ETag:etag(key)};
+ if(req.method==='GET'){reads.push(key);return reply(200,current(),headers);}
+ if(req.method!=='PUT'||![monthKey,'tokuhara-last-update-v1'].includes(key)){
+  rejected.push([req.method,key]);return reply(403,'read only');
+ }
+ if(req.headers['if-match']!==etag(key)){rejected.push(['ETag',key]);return reply(412,current(),headers);}
+ let body='';for await(const chunk of req){body+=chunk;if(body.length>200000){rejected.push(['size',key]);return reply(413,'too large');}}
+ try{
+  const raw=JSON.parse(body);assert.equal(typeof raw,'string');JSON.parse(raw);
+  records.set(key,raw);revisions.set(key,(revisions.get(key)||0)+1);writes.push(key);
+  return reply(200,JSON.stringify(raw),{'Content-Type':'application/json',ETag:etag(key)});
+ }catch{rejected.push(['JSON',key]);return reply(400,'bad data');}
+});
+await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+const origin='http://127.0.0.1:'+server.address().port;
+let browser;
+const visible=(page,phrase,exact=false)=>page.getByText(phrase,{exact}).first().waitFor({state:'visible'});
+const click=(page,name)=>page.getByRole('button',{name,exact:true}).first().click();
+const select=async(page,label,value)=>{
+ const control=page.locator('label').filter({hasText:label}).locator('select');
+ await control.waitFor({state:'visible'});assert.equal(await control.count(),1,label);
+ await control.selectOption(value);
+};
+const navigate=async(page,tab)=>{await page.locator('nav').getByRole('button',{name:tab,exact:true}).click();};
+const monthSelect=page=>page.locator('select').filter({has:page.locator('option[value="2026-12"]')}).first();
+const query=async(page,expected)=>{
+ await navigate(page,'レポート');await click(page,'照会');
+ await visible(page,'家計照会');
+ await page.getByRole('textbox',{name:'家計への質問'}).fill('選択月の食費はいくら？');
+ await click(page,'照会する');await visible(page,expected,true);
+};
+try{
+ browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+ for(const width of [412,1366]){
+  reset();
+  const context=await browser.newContext({viewport:{width,height:850},locale:'ja-JP',timezoneId:'Asia/Tokyo',serviceWorkers:'block',reducedMotion:'reduce'});
+  const errors=[],blocked=[];
+  await context.route('**/*',route=>{
+   const req=route.request(),url=new URL(req.url());
+   const asset=url.origin===origin&&req.method()==='GET'&&!url.search&&(url.pathname==='/'||url.pathname==='/harness.mjs'||modules.has(url.pathname));
+   const synthetic=url.origin===origin&&url.pathname.startsWith(dbPrefix)&&url.search==='?auth=synthetic-only'&&['GET','PUT'].includes(req.method());
+   if(asset||synthetic)return route.continue();
+   if(url.origin!==origin)blocked.push(url.origin);
+   return route.abort('blockedbyclient');
+  });
+  try{
+   const page=await context.newPage();page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));
+   await page.clock.setFixedTime(new Date('2026-12-19T03:00:00Z'));
+   await page.goto(origin);
+   await monthSelect(page).waitFor({state:'visible'});assert.equal(await monthSelect(page).inputValue(),fixture.month);
+   await visible(page,'家族全体 今月収支');
+   await navigate(page,'共同費');await visible(page,'検証用共同費',true);await visible(page,'検証用個人立替',true);
+   await click(page,'🏠 固定費');await visible(page,'検証用固定費',true);
+   await click(page,'💳 変動費');
+   await navigate(page,'個人費');await visible(page,'検証用個人費',true);await visible(page,'検証用定期費',true);
+   await navigate(page,'管理');await visible(page,'振込管理');
+   await query(page,'¥3,800');
+   console.log('PASS: root navigation, personal and fixed records, actual report query '+width);
+   await navigate(page,'共同費');await click(page,'明細CSV取込（共同変動費）');
+   const csv='日付,名称,金額\n2026-12-05,総合試験新規,101\n2026-12-01,検証用共同費,3000\n2026-11-05,他月,200';
+   await page.getByLabel('明細CSVファイル',{exact:true}).setInputFiles({name:'synthetic.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});
+   await visible(page,'3件読み込み');
+   for(const [label,value] of [['取引日の列','0'],['名称の列','1'],['金額の列','2'],['支出の符号','positive'],['支払方法（選択行すべて）','共同口座（住信SBI）'],['カテゴリ（選択行すべて）','food'],['分担（選択行すべて）','half']])await select(page,label,value);
+   await click(page,'プレビューを作成');await visible(page,'登録済み候補');await visible(page,'対象月外');
+   await page.getByRole('checkbox',{name:/総合試験新規/}).check();await page.getByRole('checkbox',{name:/選択行は未登録/}).check();
+   await click(page,'1件を登録');await visible(page,'1件の登録を確認しました');await visible(page,'総合試験新規',true);
+   const updated=JSON.parse(records.get(monthKey)),row=updated.variableExpenses.find(r=>r.name==='総合試験新規');
+   assert.equal(updated.variableExpenses.length,3);
+   assert.deepEqual([row.total,row.tocchan,row.sae,row.date],[101,51,50,'2026-12-05']);
+   assert.equal(updated.__tkMonthHistoryV1.length,1);
+   assert.equal(writes.filter(k=>k===monthKey).length,1);
+   assert.equal(records.get(priorKey),fixture.data[priorKey]);
+   assert.equal(records.get('tokuhara-master-v2'),fixture.data['tokuhara-master-v2']);
+   await query(page,'¥3,901');
+   console.log('PASS: real root CSV save, CAS and history, report reflects new record '+width);
+   await navigate(page,'共同費');await monthSelect(page).selectOption(fixture.prior);
+   await page.getByText('総合試験新規',{exact:true}).first().waitFor({state:'hidden'});
+   await query(page,'¥0');
+   await navigate(page,'共同費');await monthSelect(page).selectOption(fixture.month);await visible(page,'総合試験新規',true);
+   await page.reload();await monthSelect(page).waitFor({state:'visible'});
+   await navigate(page,'共同費');await visible(page,'総合試験新規',true);
+   await query(page,'¥3,901');
+   assert.equal(writes.filter(k=>k===monthKey).length,1,'reload and month change are read-only');
+   assert(reads.includes(priorKey)&&reads.includes(monthKey));
+   assert.deepEqual(rejected,[],'unexpected synthetic HTTP operation');
+   assert.deepEqual(errors,[],'whole app browser errors');assert.deepEqual(blocked,[],'unexpected external requests');
+   console.log('PASS: month isolation, reload persistence and network boundaries '+width);
+  }finally{await context.close();}
+ }
+ console.log('PASS: whole app acceptance on mobile and desktop, synthetic data only');
+}finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
