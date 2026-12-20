@@ -28,6 +28,13 @@ replaceOnce('Rce(F.auth,re=>','syntheticObserve(F.auth,re=>');
 replaceOnce('readSnapshot:(db,key)=>_O(ic(db,S0(key)))','readSnapshot:(db,key)=>syntheticSnapshot(key)');
 replaceOnce('Sle(ic(F.db,S0(pr(month))),snapshot=>','syntheticSubscribe(pr(month),snapshot=>');
 replaceOnce('tkOneSyncRuntime.start();','/* Background backup is independently tested; deliberately not started here. */');
+// Substitute only the runtime interface: the actual root notice and direct modal route are exercised.
+replaceOnce('const tkOneSyncRuntime=createOneSyncRuntime({getProjectId:()=>Yue.projectId,requireSession:()=>tkRequireReadSession(),getSnapshot:()=>tkExportBackupSnapshot()});',`
+let syntheticBackupHealth=null;const syntheticBackupListeners=new Set();
+window.syntheticBackupAlert=message=>{syntheticBackupHealth=message;for(const fn of syntheticBackupListeners)fn()};
+const tkOneSyncRuntime={getHealth:()=>syntheticBackupHealth,subscribeHealth:fn=>{syntheticBackupListeners.add(fn);return()=>syntheticBackupListeners.delete(fn)},
+ available:()=>true,getScope:()=>'staging:synthetic',controller:()=>({status:async()=>({configured:false,enabled:false,slot:'2026-12-19',jobStatus:'not-attempted'})})};
+`);
 replaceOnce('t&&Notification.permission==="default"&&Notification.requestPermission()','/* No OS permission prompts in this synthetic test. */');
 const ai=harness.match(/const AI_PROXY_URL="[^"]+";/g);
 assert.equal(ai?.length,1);replaceOnce(ai[0],'const AI_PROXY_URL=location.origin+"/ai-forbidden";');
@@ -129,6 +136,14 @@ try{
    await page.goto(origin);
    await monthSelect(page).waitFor({state:'visible'});assert.equal(await monthSelect(page).inputValue(),fixture.month);
    await visible(page,'家族全体 今月収支');
+   const alertButton=page.getByRole('button',{name:'OneDrive設定を開く',exact:true});
+   assert.equal(await alertButton.count(),0);
+   await page.evaluate(()=>window.syntheticBackupAlert('フォルダ権限がないため、自動保存を実行できません。'));
+   await visible(page,'バックアップ要確認');await alertButton.click();
+   await visible(page,'OneDrive 暗号化バックアップ');await visible(page,'自動バックアップ設定');
+   await page.getByRole('button',{name:'✕',exact:true}).last().click();
+   await page.evaluate(()=>window.syntheticBackupAlert(null));await alertButton.waitFor({state:'hidden'});
+   assert.equal(writes.length,0,'notice must not write household data');
    await navigate(page,'共同費');await visible(page,'検証用共同費',true);await visible(page,'検証用個人立替',true);
    await click(page,'🏠 固定費');await visible(page,'検証用固定費',true);
    await click(page,'💳 変動費');

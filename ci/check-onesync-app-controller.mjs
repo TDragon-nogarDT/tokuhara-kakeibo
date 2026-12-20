@@ -29,12 +29,18 @@ await assert.rejects(enrollment.confirm({reenteredCode:enrollment.recoveryCode,h
 assert.equal((await enrollment.confirm({reenteredCode:enrollment.recoveryCode,handle:f.handle,explicitOptIn:true})).status,'configured');
 await assert.rejects(other.confirm({reenteredCode:other.recoveryCode,handle:f.handle,explicitOptIn:true}),/SETUP_EXISTS/);
 await assert.rejects(c.beginEnrollment(),/SETUP_EXISTS/);
+assert.equal((await c.verifyLatest()).status,'no-record');
 f.setPermission('denied');assert.equal((await c.runIfDue({enabled:true})).status,'setup-required');assert.equal(f.captures,0);assert.equal(f.jobs.size,0);assert.equal(f.files.size,0);
 f.setPermission('granted');
 const results=await Promise.all([c.runIfDue({enabled:true}),c.runIfDue({enabled:true})]);
 assert.deepEqual(results.map(r=>r.status).sort(),['local-verified','skipped']);assert.equal(f.captures,1);assert.equal(f.files.size,1);
 assert.equal((await c.status()).jobStatus,'local-verified');assert.equal((await c.status()).cloudSync,'unverified');assert.equal((await c.status()).lastVerifiedSlot,'2026-12-19');
 const [name,bytes]=[...f.files][0],file={name,size:bytes.length,arrayBuffer:async()=>bytes.slice().buffer};
+assert.deepEqual(await c.verifyLatest(),{slot:'2026-12-19',status:'matched',cloudSync:'unverified'});
+f.setPermission('denied');assert.equal((await c.verifyLatest()).status,'permission-required');f.setPermission('granted');
+const changed=bytes.slice();changed[10]^=1;f.files.set(name,changed);assert.equal((await c.verifyLatest()).status,'mismatch');
+f.files.delete(name);assert.equal((await c.verifyLatest()).status,'missing');assert.equal(f.files.size,0);
+f.files.set(name,bytes);assert.equal((await c.verifyLatest()).status,'matched');assert.equal(f.captures,1);assert.equal(f.jobs.size,1);assert.equal(f.files.size,1);
 const restored=await c.inspectRestore({file,recoveryCode:enrollment.recoveryCode});
 assert.deepEqual(restored.snapshot,f.snapshot());assert.equal(restored.applied,false);assert.equal(restored.origin,'unverified');
 await assert.rejects(c.inspectRestore({file,recoveryCode:(await createRecoveryMaterial()).recoveryCode}),/DECRYPTION_FAILED/);
@@ -42,6 +48,7 @@ await assert.rejects(c.inspectRestore({file:{...file,name:'tk-kakeibo-00000000-0
 const reopened=createOneSyncController(f.deps);assert.equal((await reopened.runIfDue({enabled:true})).status,'skipped');
 f.setActive(false);await assert.rejects(c.runIfDue({enabled:true}),/SESSION_OR_VISIBILITY_CHANGED/);f.setActive(true);
 f.setScope('production:other');await assert.rejects(c.runIfDue({enabled:true}),/SESSION_OR_VISIBILITY_CHANGED/);
+await assert.rejects(c.verifyLatest(),/SESSION_OR_VISIBILITY_CHANGED/);
 await assert.rejects(createOneSyncController(f.deps).inspectRestore({file,recoveryCode:enrollment.recoveryCode}),/BACKUP_SCOPE_MISMATCH/);f.setScope('staging:fixture');
 f.nextDay();await c.setEnabled(false);assert.equal((await reopened.runIfDue({enabled:true})).status,'disabled');assert.equal(f.files.size,1);await c.setEnabled(true);assert.equal((await reopened.runIfDue({enabled:true})).status,'local-verified');assert.equal(f.files.size,2);
 f.nextDay();f.large();const over=await c.runIfDue({enabled:true});

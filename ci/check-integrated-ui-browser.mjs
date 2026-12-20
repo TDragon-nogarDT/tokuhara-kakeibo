@@ -69,7 +69,8 @@ let historyReads=0;
 const monitorRows=[{slot:"2026-12-19",status:"local-verified"},{slot:"2026-12-18",status:"review"}];
 const monitorRuntime={available:()=>true,getScope:()=>"staging:synthetic",controller:()=>({
  status:async()=>({configured:true,enabled:true,slot:"2026-12-20",jobStatus:"not-attempted",lastVerifiedSlot:"2026-12-19"}),
- folderAccess:async()=>({permission:"denied"}),
+ folderAccess:async()=>({permission:props.allowFile?"granted":"denied"}),
+ verifyLatest:async()=>({slot:"2026-12-19",status:props.fileMismatch?"mismatch":"matched",cloudSync:"unverified"}),
  ...(props.oldHistory?{}:{history:async()=>{historyReads++;return summarizeBackupHistory("2026-12-20",monitorRows)}})
 }),tick:async()=>{throw Error("Unexpected save")}};
 const Monitor=createOneSyncPanel(A,monitorRuntime);
@@ -233,6 +234,9 @@ async function monitorFlow(page,theme){
  await p.getByText('直近7日間の記録',{exact:true}).click();await text(p,'2026-12-18：要確認');await text(p,'2026-12-20：保存記録なし');await layout(page,'monitor history');
  assert.equal((await page.evaluate(()=>window.syntheticUi.state())).historyReads,1);
  await patch(page,{oldHistory:true});await click(p,'この端末の保存履歴を点検');await text(p,'アプリを更新してもう一度確認');await absent(p,'日次：1 / 30 日');
+ await patch(page,{oldHistory:false,allowFile:true});await click(p,'この端末の保存履歴を点検');await text(p,'日次：1 / 30 日');
+ await click(p,'最新の端末保存ファイルを照合');await text(p,'端末ファイルは保存時と一致しています。');
+ await patch(page,{fileMismatch:true});await click(p,'最新の端末保存ファイルを照合');await text(p,'端末ファイルが保存時の記録と一致しません。');await layout(page,'monitor file check');
 }
 try{
  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
