@@ -135,7 +135,7 @@ try{
    await page.clock.setFixedTime(new Date('2026-12-19T03:00:00Z'));
    await page.goto(origin);
    await monthSelect(page).waitFor({state:'visible'});assert.equal(await monthSelect(page).inputValue(),fixture.month);
-   await visible(page,'家族全体 今月収支');
+   await visible(page,'家族全体の収支');await visible(page,'¥230,000',true);await visible(page,'¥15,300',true);await visible(page,'¥214,700',true);
    const alertButton=page.getByRole('button',{name:'OneDrive設定を開く',exact:true});
    assert.equal(await alertButton.count(),0);
    await page.evaluate(()=>window.syntheticBackupAlert('フォルダ権限がないため、自動保存を実行できません。'));
@@ -149,6 +149,9 @@ try{
    await click(page,'💳 変動費');
    await navigate(page,'個人費');await visible(page,'検証用個人費',true);await visible(page,'検証用定期費',true);
    await navigate(page,'管理');await visible(page,'振込管理');
+   await navigate(page,'レポート');await visible(page,'家族全体の収支');await visible(page,'¥214,700',true);
+   await click(page,'年間');await visible(page,'2026年 家族全体の収支');await visible(page,'比較可能 1 / 12 ヶ月');await visible(page,'¥214,700',true);
+   await click(page,'月次');await visible(page,'家族全体の収支');
    await query(page,'¥3,800');
    console.log('PASS: root navigation, personal and fixed records, actual report query '+width);
    await navigate(page,'共同費');await click(page,'明細CSV取込（共同変動費）');
