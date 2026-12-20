@@ -38,6 +38,8 @@ const harness=[
  'import {buildSharedSpendingInsight,buildSettlementBasis,calculateHouseholdTotals,buildFixedCostReport,buildLifePlan,buildIncomeDeductionReport,reconcileIncomeDeductions,queryHouseholdReport} from "/finance-core.mjs";',
  'import {analyzeAssetChanges,analyzeLinkedSavingsGoals} from "/asset-phase2b.mjs";',
  'import {STATEMENT_MAX_BYTES,STATEMENT_MAX_SELECTED,decodeStatementCsv,previewStatement,buildStatementExpenseRows} from "/export-calendar.mjs";',
+ 'import {createOneSyncPanel} from "/onesync-panel.mjs";',
+ 'import {summarizeBackupHistory} from "/onesync-controller.mjs";',
  ...parts,
  'const fixture='+JSON.stringify(sample)+';',
  `
@@ -63,6 +65,14 @@ const onCommit=async(review,selected)=>{
  commits.push(...buildStatementExpenseRows({preview,selected,method:review.method,category:review.category,split:review.split,methods:VO,categories:vr.map(c=>c.id),makeId:()=>"synthetic-"+(attempts+1)}));
 };
 const root=aA(document.getElementById("root"));
+let historyReads=0;
+const monitorRows=[{slot:"2026-12-19",status:"local-verified"},{slot:"2026-12-18",status:"review"}];
+const monitorRuntime={available:()=>true,getScope:()=>"staging:synthetic",controller:()=>({
+ status:async()=>({configured:true,enabled:true,slot:"2026-12-20",jobStatus:"not-attempted",lastVerifiedSlot:"2026-12-19"}),
+ folderAccess:async()=>({permission:"denied"}),
+ ...(props.oldHistory?{}:{history:async()=>{historyReads++;return summarizeBackupHistory("2026-12-20",monitorRows)}})
+}),tick:async()=>{throw Error("Unexpected save")}};
+const Monitor=createOneSyncPanel(A,monitorRuntime);
 function render(){
  h=theme==="light"?Jue:jn;
  const views={
@@ -73,16 +83,17 @@ function render(){
   spending:()=>u.jsx(TkSpendingInsight,{insight:props.missing?null:buildSharedSpendingInsight({month,today:"2026-12-19",data:fixture.joint,previousData:{variableExpenses:[]}}),loading:false,budgets:fixture.master.budgets}),
   settlement:()=>u.jsx(TkSettlementBasis,{basis:props.missing?null:buildSettlementBasis(fixture.master,fixture.joint,calculateHouseholdTotals(fixture.master,fixture.joint,true),true),recorded:true}),
   fixed:()=>u.jsx(TkFixedCostReport,{report:props.missing?null:buildFixedCostReport({master:fixture.master,records:fixedRecords,month,currentMonth:month,selectedMonthKnown:true}),loading:false}),
-  asset:()=>u.jsx(TkAssetPhase2BPanel,{month,master:fixture.assets,snapshots:props.missing?{...fixture.snapshots,[month]:{month,balances:{"test-deposit":60000}}}:fixture.snapshots,savingsGoals:[]})
+  asset:()=>u.jsx(TkAssetPhase2BPanel,{month,master:fixture.assets,snapshots:props.missing?{...fixture.snapshots,[month]:{month,balances:{"test-deposit":60000}}}:fixture.snapshots,savingsGoals:[]}),
+  onesync:()=>u.jsx(Monitor,{onRestore:()=>{throw Error("Unexpected restore")}})
  };
  if(!Object.hasOwn(views,panel))throw Error("Unknown synthetic view");
  document.body.style.background=h.bg0;document.body.style.color=h.t1;
  root.render(u.jsxs(A.Fragment,{children:[Jd(),u.jsx("main",{id:"fixture-panel","data-panel":panel,style:{width:"100%",maxWidth:740,margin:"0 auto",padding:8,minWidth:0},children:views[panel]()},panel)]}));
 }
 window.syntheticUi={
- show(name,t){panel=name;theme=t;props={};baseline={revision:"initial"};commits=[];attempts=0;render();},
+ show(name,t){panel=name;theme=t;props={};baseline={revision:"initial"};commits=[];attempts=0;historyReads=0;render();},
  patch(p){props={...props,...p};if(p.changeBaseline)baseline={revision:"changed"};render();},
- state(){return {commits,attempts};}
+ state(){return {commits,attempts,historyReads};}
 };
 `].join('\n');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'kakeibo-ui-'));
@@ -90,10 +101,10 @@ try{
  const file=path.join(temp,'harness.mjs');fs.writeFileSync(file,harness);
  execFileSync(process.execPath,['--check',file],{stdio:'inherit'});
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
-console.log('PASS: eight actual component definitions, bundled React and CSS, isolated harness syntax');
+console.log('PASS: nine actual component definitions, bundled React and CSS, isolated harness syntax');
 if(!driver){process.exit(0);}
 const {chromium}=await import(pathToFileURL(driver).href);
-const publicModules=new Set(['/finance-core.mjs','/asset-phase2b.mjs','/export-calendar.mjs']);
+const publicModules=new Set(['/finance-core.mjs','/asset-phase2b.mjs','/export-calendar.mjs','/onesync-panel.mjs','/onesync-controller.mjs','/onesync-store.mjs','/onesync-crypto.mjs','/backup-integrity.mjs']);
 const server=http.createServer((req,res)=>{
  const url=new URL(req.url,'http://127.0.0.1');
  if(req.method!=='GET'||url.search){res.writeHead(405);res.end();return;}
@@ -112,8 +123,8 @@ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0
 const origin='http://127.0.0.1:'+server.address().port;
 const allowed=new Set(['/','/harness.mjs',...publicModules]);
 let browser;
-const viewNames=['query','statement','income','life','spending','settlement','fixed','asset'];
-const headings={query:'家計照会',statement:'明細CSV取込（共同変動費）',income:'給与・賞与の控除差額分析',life:'住宅・ライフプラン試算',spending:'通常変動費の支出ペース',settlement:'精算金額の計算根拠',fixed:'固定費・サブスク分析',asset:'資産増減と貯蓄目標'};
+const viewNames=['query','statement','income','life','spending','settlement','fixed','asset','onesync'];
+const headings={query:'家計照会',statement:'明細CSV取込（共同変動費）',income:'給与・賞与の控除差額分析',life:'住宅・ライフプラン試算',spending:'通常変動費の支出ペース',settlement:'精算金額の計算根拠',fixed:'固定費・サブスク分析',asset:'資産増減と貯蓄目標',onesync:'OneDrive 暗号化バックアップ'};
 const layout=async(page,label)=>{
  const result=await page.evaluate(()=>{
   const panel=document.getElementById('fixture-panel'),box=panel.getBoundingClientRect();
@@ -215,6 +226,14 @@ async function reportsFlow(page,theme){
  await patch(page,{missing:true});await text(p,'集計できません');
  p=await show(page,'asset',theme);await text(p,'+¥12,000');await patch(page,{missing:true});await text(p,'全体の増減額を確定しません');await absent(p,'+¥12,000');
 }
+async function monitorFlow(page,theme){
+ const p=await show(page,'onesync',theme);await text(p,'フォルダ権限がないため');await text(p,'OneDrive到達：未確認');
+ assert.equal((await page.evaluate(()=>window.syntheticUi.state())).historyReads,0);
+ await click(p,'この端末の保存履歴を点検');await text(p,'日次：1 / 30 日');await text(p,'週次：1 / 12 週');await text(p,'月次：1 / 24 ヶ月');
+ await p.getByText('直近7日間の記録',{exact:true}).click();await text(p,'2026-12-18：要確認');await text(p,'2026-12-20：保存記録なし');await layout(page,'monitor history');
+ assert.equal((await page.evaluate(()=>window.syntheticUi.state())).historyReads,1);
+ await patch(page,{oldHistory:true});await click(p,'この端末の保存履歴を点検');await text(p,'アプリを更新してもう一度確認');await absent(p,'日次：1 / 30 日');
+}
 try{
  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
  for(const theme of ['dark','light'])for(const width of [320,412,720,1366]){
@@ -229,9 +248,9 @@ try{
    const page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
    await page.goto(origin);await page.waitForFunction(()=>!!window.syntheticUi);
    for(const name of viewNames){await show(page,name,theme);await layout(page,theme+' '+width+' '+name);}
-   console.log('PASS: eight-view layout '+theme+' '+width);
+   console.log('PASS: nine-view layout '+theme+' '+width);
    if((theme==='dark'&&width===320)||(theme==='light'&&width===1366)){
-    for(const flow of [queryFlow,statementFlow,incomeFlow,lifeFlow,reportsFlow]){
+    for(const flow of [queryFlow,statementFlow,incomeFlow,lifeFlow,reportsFlow,monitorFlow]){
      await flow(page,theme);console.log('PASS: actual React '+flow.name+' '+theme+' '+width);
     }
    }
@@ -239,5 +258,5 @@ try{
    assert(blocked.every(v=>v===origin),'unexpected external browser connection attempt');
   }finally{await context.close();}
  }
- console.log('PASS: 64 layout combinations and 10 interactive flow groups; synthetic UI only');
+ console.log('PASS: 72 layout combinations and 12 interactive flow groups; synthetic UI only');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
