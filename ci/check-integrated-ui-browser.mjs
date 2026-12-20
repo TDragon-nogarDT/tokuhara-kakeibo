@@ -135,6 +135,13 @@ const text=async(p,phrase)=>p.getByText(phrase,{exact:false}).first().waitFor({s
 const absent=async(p,phrase)=>p.getByText(phrase,{exact:false}).first().waitFor({state:'hidden'});
 const click=async(p,name)=>p.getByRole('button',{name,exact:true}).click();
 const fill=async(p,label,value)=>p.getByLabel(label,{exact:true}).fill(value);
+// Wrapped select labels can include nested option text in the accessible name.
+// Use the visible label and require exactly one descendant select.
+const select=async(p,label,value)=>{
+ const control=p.locator('label').filter({hasText:label}).locator('select');
+ await control.waitFor({state:'visible'});assert.equal(await control.count(),1,label);
+ await control.selectOption(value);
+};
 async function queryFlow(page,theme){
  const p=await show(page,'query',theme),input=p.getByRole('textbox',{name:'家計への質問'}),go=p.getByRole('button',{name:'照会する',exact:true});
  assert(await go.isDisabled());
@@ -153,7 +160,7 @@ async function statementFlow(page,theme){
  const csv='日付,名称,金額\n2026-12-05,検証用新規,101\n2026-12-01,検証用共同費,3000\n2026-11-05,他月,200\n2026-12-06,返金,-50\n2026-12-07,重複,300\n2026-12-07,重複,300\n2026-12-32,異常,400';
  await p.getByLabel('明細CSVファイル',{exact:true}).setInputFiles({name:'synthetic.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});
  await text(p,'7件読み込み');
- for(const [name,v] of [['取引日の列','0'],['名称の列','1'],['金額の列','2'],['支出の符号','positive'],['支払方法（選択行すべて）','共同口座（住信SBI）'],['カテゴリ（選択行すべて）','food'],['分担（選択行すべて）','half']])await p.getByLabel(name,{exact:true}).selectOption(v);
+ for(const [name,v] of [['取引日の列','0'],['名称の列','1'],['金額の列','2'],['支出の符号','positive'],['支払方法（選択行すべて）','共同口座（住信SBI）'],['カテゴリ（選択行すべて）','food'],['分担（選択行すべて）','half']])await select(p,name,v);
  await click(p,'プレビューを作成');
  for(const status of ['登録済み候補','対象月外','対象外符号・0円','CSV内重複','形式不正'])await text(p,status);
  const ready=p.getByRole('checkbox',{name:/検証用新規/});
@@ -176,7 +183,7 @@ async function statementFlow(page,theme){
 }
 async function incomeFlow(page,theme){
  const p=await show(page,'income',theme);await text(p,'¥30,000');
- await p.getByLabel('比較する人',{exact:true}).selectOption('tocchan');
+ await select(p,'比較する人','tocchan');
  const calc=p.getByRole('button',{name:'明細の内訳を照合する',exact:true});
  assert(await calc.isDisabled());
  for(const [name,v] of [['所得税の天引き（円）','5000'],['住民税の天引き（円）','3000'],['社会保険料等（円）','12000'],['その他天引き（円）','0'],['控除外の手取り増加（円）','0']])await fill(p,name,v);
@@ -184,7 +191,7 @@ async function incomeFlow(page,theme){
  await fill(p,'所得税の天引き（円）','5001');await absent(p,'入力額は一致しています');assert(await calc.isDisabled());
  await consent.check();await calc.click();await text(p,'差が残っています');
  await layout(page,'income reconciliation');
- await p.getByLabel('比較する人',{exact:true}).selectOption('sae');await absent(p,'差が残っています');assert(await calc.isDisabled());
+ await select(p,'比較する人','sae');await absent(p,'差が残っています');assert(await calc.isDisabled());
  assert.equal(await p.getByLabel('所得税の天引き（円）',{exact:true}).inputValue(),'');
 }
 async function lifeFlow(page,theme){
@@ -194,7 +201,7 @@ async function lifeFlow(page,theme){
  await fill(p,'購入後の月の世帯手取り収入（円）','350000');
  await p.getByRole('checkbox',{name:/検証用イベント/}).check();
  await click(p,'条件を比較する');await text(p,'¥83,333');await text(p,'¥250,000');await text(p,'金利が1ポイント高い場合');
- await p.getByText('年ごとの現金残高比較',{exact:true}).click();await text(p,'2027-11');
+ await p.getByText('年ごとの現金残高比較',{exact:true}).click();await p.locator('details[open]').getByText('2027-11',{exact:true}).waitFor({state:'visible'});
  await layout(page,'life result');
  await fill(p,'物件価格（円）','1300000');await absent(p,'期間終了時の現金残高');
 }
