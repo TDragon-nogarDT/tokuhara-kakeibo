@@ -7,7 +7,7 @@ const file=process.argv[2]||'index.html';
 const s=fs.readFileSync(file,'utf8');
 const {tkIncomeMonthLabel}=await import(pathToFileURL(path.resolve(path.dirname(file),'export-calendar.mjs')).href);
 const {describeIncomePair,buildIncomeDeductionReport,reconcileIncomeDeductions}=await import(pathToFileURL(path.resolve(path.dirname(file),'finance-core.mjs')).href);
-const a=s.indexOf('calcAnnualIncome=async()=>'),b=s.indexOf(',p=(propMonthData==null?',a);
+const a=s.indexOf('calcAnnualIncome=async()=>'),b=s.indexOf(';return u.jsxs("div"',a);
 assert(a>=0&&b>a,'Annual income function anchor changed; review test');
 const fn=s.slice(a+'calcAnnualIncome='.length,b);
 const data={};

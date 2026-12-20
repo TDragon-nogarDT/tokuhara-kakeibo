@@ -8,7 +8,7 @@ const root=process.argv[2]||'.';
 const {recurringForMonth:select,mergeRecurring:merge}=await import(pathToFileURL(path.resolve(root,'personal-recurring.mjs')).href);
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 assert.equal(html.split('import { recurringForMonth, mergeRecurring as __tkMergeRecurring } from "./personal-recurring.mjs";').length,2);
-assert.equal([...html.matchAll(/\b__tkRecurringForMonth\(/g)].length,3);
+assert.equal([...html.matchAll(/\b__tkRecurringForMonth\(/g)].length,5);
 assert.equal([...html.matchAll(/\b__tkMergeRecurring\(/g)].length,1);
 const master={personalRecurring:{tocchan:[{id:'old',total:100},{id:'new',total:200},{id:'ended',total:300},{id:'next',total:400}],sae:[{id:'new',total:500}]},_personalRecurringStartMonths:{tocchan:{new:'2026-12',next:'2027-01'},sae:{new:'2027-02'}},_personalRecurringEndMonths:{tocchan:{ended:'2026-12'}}};
 const snap=[{id:'old',total:50},{id:'new',total:20},{id:'ended',total:30},{id:'next',total:40},{id:'historic',total:70}];

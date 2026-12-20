@@ -754,3 +754,68 @@ export function queryHouseholdReport({question,currentMonth,records,categories=[
     breakdown:[...breakdown].map(([key,total])=>({label:labels.get(key)||'未分類',total})).sort((a,b)=>b.total-a.total),
     top:kind==='top'?rows.filter(r=>r.total>0).sort((a,b)=>b.total-a.total||a.date.localeCompare(b.date)).slice(0,5):[]};
 }
+
+// Display-only whole-yen transfer instructions. Keep recorded shares and raw balances unchanged.
+// Largest remainder preserves the aggregate; ties alternate by the target month's parity.
+export function buildJointTransferAmounts(totals, month) {
+  const t=totals?.tocchanBalance, s=totals?.saeBalance;
+  if (!reportMonthKey(month)||![t,s,t+s].every(n=>Number.isFinite(n)&&Math.abs(n)<Number.MAX_SAFE_INTEGER)) return null;
+  // Remove only arithmetic noise near an integer, not meaningful fractional yen.
+  const clean=n=>Math.abs(n-Math.round(n))<1e-7?Math.round(n):n;
+  const raw=[clean(t),clean(s)], values=raw.map(Math.floor);
+  let remaining=Math.round(raw[0]+raw[1])-values[0]-values[1];
+  const fractions=raw.map((n,i)=>n-values[i]);
+  const first=Math.abs(fractions[0]-fractions[1])<1e-7
+    ? (Number(month.slice(5))%2===0?0:1)
+    : (fractions[0]>fractions[1]?0:1);
+  for(const i of [first,1-first]) if(remaining>0){values[i]++;remaining--;}
+  if(remaining!==0)return null;
+  return {tocchan:values[0]||0,sae:values[1]||0,total:values[0]+values[1]};
+}
+
+// Shared reporting basis; the caller supplies precisely the recurring rows used in personal entry.
+// Income is net salary + net bonus; signed personal income rows reduce recorded net spending.
+// Savings/advance transfers are not added to household spending and no ledger is changed.
+export function buildHouseholdReportSummary({totals,personalData={},recurringByPerson={},jointKnown=false,personalLoaded=false}={}) {
+  const people={};
+  for(const person of ['tocchan','sae']){
+    const data=personalData?.[person]||{};
+    const recurring=recurringByPerson[person]||[];
+    const expenseRows=[...(Array.isArray(data.expenses)?data.expenses:[]),...recurring];
+    const salary=Number(data.income)||0,bonus=Number(data.bonus)||0;
+    const totalIncome=salary+bonus,spending=expenseRows.reduce((n,r)=>n+Number(r.total||0),0);
+    people[person]={salary,bonus,totalIncome,spending,expenseRows,
+      incomeEntered:personalLoaded&&salary!==0};
+  }
+  const income=people.tocchan.totalIncome+people.sae.totalIncome;
+  const personalSpending=people.tocchan.spending+people.sae.spending;
+  const jointSpending=Number(totals?.expense?.total)||0;
+  const netSpending=personalSpending+jointSpending;
+  const complete=jointKnown&&personalLoaded&&people.tocchan.incomeEntered&&people.sae.incomeEntered;
+  return {people,income,personalSpending,jointSpending,netSpending,
+    net:income-netSpending,complete,jointKnown,personalLoaded,
+    spendingRate:complete&&income>0?netSpending/income:null,
+    savingsSetting:Number(totals?.savings?.total)||0};
+}
+
+// Comparable calendar-use-month annual totals. Exclude incomplete months rather
+// than filling with zero or applying today's fixed/recurring settings retroactively.
+export function buildHouseholdYearOverview({year,currentMonth,records={},personalRecords={},master,recurringByMonth={}}={}) {
+  const out={months:[],covered:0,income:0,netSpending:0,net:0};
+  if(!/^\d{4}$/.test(year)||!reportMonthKey(currentMonth))return out;
+  for(let i=1;i<=12;i++){
+    const month=year+'-'+String(i).padStart(2,'0');
+    if(month>currentMonth)break;
+    const joint=records[month],personal=personalRecords[month]||{},live=month===currentMonth;
+    const jointKnown=!!reportRows(joint)&&(live||
+      (Array.isArray(joint?._masterSnapshot?.fixedExpenses)&&Array.isArray(joint?._masterSnapshot?.subscriptions)));
+    const personalLoaded=['tocchan','sae'].every(p=>personal[p]&&Array.isArray(personal[p].expenses)&&(live||Array.isArray(personal[p]._recurringSnapshot)));
+    if(!jointKnown||!personalLoaded){out.months.push({month,reason:!jointKnown?'共同費記録・固定費設定不足':'個人費記録・定期費設定不足'});continue;}
+    const totals=calculateHouseholdTotals(master,joint,live);
+    const summary=buildHouseholdReportSummary({totals,personalData:personal,recurringByPerson:recurringByMonth[month],jointKnown,personalLoaded});
+    if(!summary.complete){out.months.push({month,reason:'給与入力確認'});continue;}
+    out.months.push({month,income:summary.income,netSpending:summary.netSpending,net:summary.net});
+    out.covered++;out.income+=summary.income;out.netSpending+=summary.netSpending;out.net+=summary.net;
+  }
+  return out;
+}
