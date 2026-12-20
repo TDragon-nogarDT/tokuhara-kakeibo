@@ -7,7 +7,7 @@ import {partition,reconstruct,unpack,repack} from './source-layout.mjs';
 const root=process.argv[2]||'.';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kakeibo-source-layout-'));
 try{
- for(const [name,scripts] of [['index.html',4],['nextphase.html',1]]){
+ for(const [name,scripts] of [['index.html',5],['nextphase.html',1]]){
   const file=path.resolve(root,name),input=fs.readFileSync(file);
   const {manifest,parts}=partition(input);
   assert.equal(manifest.parts.filter(p=>p.kind!=='markup').length,scripts,'Script inventory changed; review');

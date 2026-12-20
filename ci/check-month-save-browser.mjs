@@ -93,9 +93,13 @@ try{
     const saving=page.evaluate(()=>window.test.add()).catch(()=>null);
     try{
      await viewer.waitForFunction(()=>window.test.state().markers.length===1);
-     while(!puts)await new Promise(r=>setTimeout(r,10));
+     const deadline=Date.now()+10000;
+     while(!puts&&Date.now()<deadline)await new Promise(r=>setTimeout(r,10));
+     assert.equal(puts,1,'Initiating tab did not issue its single PUT');
      await page.close();
      await saving;
+     // Closing a tab does not synchronously release its native Web Lock.
+     await viewer.waitForFunction(async()=>!(await navigator.locks.query()).held.some(l=>l.name==='tk_month_write_v1:browser-test:2026-12'),null,{timeout:10000});
      assert.equal((await state(viewer)).markers.length,1);
      assert.match(await viewer.evaluate(()=>window.test.add()),/保存結果が未確定/);
      assert.equal(puts,1);
