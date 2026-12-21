@@ -29,15 +29,16 @@ export async function openLocalBackupStore({scope,indexedDB=globalThis.indexedDB
   });
  }
  return {
-  claim:slot=>update(slot,old=>old?false:{status:'claimed',ticket:null}),
+  claim:(slot,method='folder')=>{check(['folder','download'].includes(method),'INVALID_MODE');return update(slot,old=>old?false:{status:'claimed',ticket:null,...(method==='download'?{method}:{})})},
   record:(slot,ticket)=>update(slot,old=>old?.status==='claimed'&&old.ticket===null&&ticketOk(ticket)?{...old,ticket}:false),
   finish:(slot,outcome)=>update(slot,old=>{
-   if(old?.status!=='claimed'||!['local-verified','review'].includes(outcome.status))return false;
-   if(outcome.status==='local-verified'&&(!ticketOk(outcome.ticket)||!equalTicket(old.ticket,outcome.ticket)))return false;
+   if(old?.status!=='claimed'||!['local-verified','download-requested','review'].includes(outcome.status))return false;
+   if(outcome.status==='download-requested'&&old.method!=='download'||outcome.status==='local-verified'&&old.method==='download')return false;
+   if(['local-verified','download-requested'].includes(outcome.status)&&(!ticketOk(outcome.ticket)||!equalTicket(old.ticket,outcome.ticket)))return false;
    if(old.ticket&&!equalTicket(old.ticket,outcome.ticket))return false;
    // Do not store arbitrary error message, raw Firebase data, or recovery secret.
    const phase=['capture','encrypt','record','write','verify','finish'].includes(outcome.phase)?outcome.phase:null;
-   return {status:outcome.status,ticket:old.ticket,phase:outcome.status==='review'?phase:null};
+   return {status:outcome.status,ticket:old.ticket,phase:outcome.status==='review'?phase:null,...(old.method==='download'?{method:'download'}:{})};
   }),
   async rememberSetup({key,handle,confirmedRecovery,remember}){
    check(remember===true&&confirmedRecovery===true&&key?.type==='secret'&&key.extractable===false&&key.algorithm?.name==='HKDF'&&
@@ -45,10 +46,15 @@ export async function openLocalBackupStore({scope,indexedDB=globalThis.indexedDB
    return operate('settings','readwrite',(os,done)=>{const r=os.get(scope);r.onsuccess=()=>{if(r.result!==undefined){done(false);return}const created=os.add({key,handle,enabled:true},scope);created.onsuccess=()=>done(true)}});
   },
   getJob:slot=>{check(slotOk(slot),'INVALID_SLOT');return operate('jobs','readonly',(os,done)=>{const r=os.get(scope+':'+slot);r.onsuccess=()=>done(r.result??null)})},
-  setEnabled:enabled=>{check(typeof enabled==='boolean','INVALID_ENABLED');return operate('settings','readwrite',(os,done)=>{const r=os.get(scope);r.onsuccess=()=>{if(!r.result){done(false);return}os.put({...r.result,enabled},scope);done(true)}})},
+  setMode:mode=>{check(['folder','download'].includes(mode),'INVALID_MODE');return operate('settings','readwrite',(os,done)=>{const r=os.get(scope);r.onsuccess=()=>{const old=r.result;if(!old||old.enabled===true||old.downloadEnabled===true){done(false);return}os.put({...old,mode,enabled:false,downloadEnabled:false},scope);done(true)}})},
+  setEnabled:enabled=>{check(typeof enabled==='boolean','INVALID_ENABLED');return operate('settings','readwrite',(os,done)=>{const r=os.get(scope);r.onsuccess=()=>{if(!r.result){done(false);return}os.put(r.result.mode==='download'?{...r.result,enabled:false,downloadEnabled:enabled}:{...r.result,enabled,downloadEnabled:false},scope);done(true)}})},
   getLastVerified:()=>operate('jobs','readonly',(os,done)=>{
-   const r=os.openCursor(IDBKeyRange.bound(scope+':',scope+':\uffff'),'prev');r.onsuccess=()=>{const cursor=r.result;if(!cursor){done(null);return}if(cursor.value.status==='local-verified'){done(String(cursor.key).slice(scope.length+1));return}cursor.continue()};
+   const r=os.openCursor(IDBKeyRange.bound(scope+':',scope+':\uffff'),'prev');r.onsuccess=()=>{const cursor=r.result;if(!cursor){done(null);return}if(['local-verified','download-verified'].includes(cursor.value.status)&&ticketOk(cursor.value.ticket)){done(String(cursor.key).slice(scope.length+1));return}cursor.continue()};
   }),
+  getLatestDownload:()=>operate('jobs','readonly',(os,done)=>{
+   const r=os.openCursor(IDBKeyRange.bound(scope+':',scope+':\uffff'),'prev');r.onsuccess=()=>{const c=r.result;if(!c){done(null);return}const job=c.value;if(job.method==='download'&&['download-requested','download-verified'].includes(job.status)&&ticketOk(job.ticket)){done({slot:String(c.key).slice(scope.length+1),job});return}c.continue()};
+  }),
+  confirmDownload:(slot,ticket)=>update(slot,old=>old?.method==='download'&&['download-requested','download-verified'].includes(old.status)&&ticketOk(ticket)&&equalTicket(old.ticket,ticket)?{...old,status:'download-verified'}:false),
   // Date/status only. Never expose tickets, filenames, encryption keys or financial data.
   getHistory:(from,to)=>{
    check(slotOk(from)&&slotOk(to)&&from<=to&&Number.isFinite(Date.parse(from))&&Number.isFinite(Date.parse(to))&&Date.parse(to)-Date.parse(from)<=731*86400000,'INVALID_HISTORY_RANGE');
@@ -56,7 +62,7 @@ export async function openLocalBackupStore({scope,indexedDB=globalThis.indexedDB
     const rows=[],r=os.openCursor(IDBKeyRange.bound(scope+':'+from,scope+':'+to),'prev');
     r.onsuccess=()=>{const cursor=r.result;if(!cursor){done(rows);return}
      const slot=String(cursor.key).slice(scope.length+1),job=cursor.value;
-     if(slotOk(slot))rows.push({slot,status:job?.status==='local-verified'&&ticketOk(job.ticket)?'local-verified':job?.status==='claimed'?'claimed':'review'});
+     if(slotOk(slot))rows.push({slot,status:['local-verified','download-requested','download-verified'].includes(job?.status)&&ticketOk(job.ticket)?job.status:job?.status==='claimed'?'claimed':'review'});
      cursor.continue();
     };
    });
