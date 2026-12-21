@@ -31,12 +31,12 @@ function lockManager(){
   held.add(name);try{return await callback({name})}finally{held.delete(name)}
  }};
 }
-function setup({db=server(),store=storage(),uid='A',confirm=true,locks=lockManager(),putGate=null}={}){
+function setup({db=server(),store=storage(),uid='A',confirm=true,locks=lockManager(),putGate=null,closed=false}={}){
  let active=uid,pending='',visible=JSON.parse(db.raw),cacheWrites=0,confirms=0,notices=[],guardCalls=0;
  const base={current:{month,raw:db.raw}},busy={current:false},seq={current:1};
  const deps={
   ...mod,tkValidateJointMonthChange:integrity.validateJointMonthChange,tkCreateVersionedMonth:integrity.createVersionedMonth,
-  C:month,D:visible,R:{},$:false,tkSelectedMonth:{current:month},tkAssertMonthOpen:async()=>{},t:{email:'test@example.invalid'},tkMonthLoaded:base,tkMonthBusy:busy,tkLoadSeq:seq,
+  C:month,D:visible,R:{},$:false,tkSelectedMonth:{current:month},tkAssertMonthOpen:async()=>{if(closed)throw Error('締め済み')},t:{email:'test@example.invalid'},tkMonthLoaded:base,tkMonthBusy:busy,tkLoadSeq:seq,
   tkRequireReadSession(expected){guardCalls++;if(!active||active!==uid||(expected!==undefined&&expected!==active))throw Error('auth switched');return active},
   navigator:{onLine:true,locks},getAuthTok:async()=>'synthetic',getAppCheckTok:async()=>'synthetic',
   Yue:{databaseURL:'https://synthetic.invalid'},S0:m=>m,pr:m=>m,
@@ -71,6 +71,7 @@ function setup({db=server(),store=storage(),uid='A',confirm=true,locks=lockManag
   cacheWrites:()=>cacheWrites,visible:()=>visible,confirms:()=>confirms,notices,guardCalls:()=>guardCalls,changeUid:v=>active=v,run};
 }
 const count=t=>JSON.parse(t.db.raw).variableExpenses.length;
+{const t=setup({closed:true});await assert.rejects(t.add,/締め済み/);assert.equal(t.db.puts,0);assert.equal(t.store.data.size,0);}
 for(const mode of ['success','commit-lost','commit-500']){
  const t=setup();t.db.mode=mode;await t.add();assert.equal(count(t),1);assert.equal(t.db.puts,1);assert.equal(t.db.gets,2);assert.equal(t.store.data.size,0);assert.equal(t.cacheWrites(),1);
  assert.equal(t.visible().variableExpenses.length,1);assert.equal(t.pending(),'');

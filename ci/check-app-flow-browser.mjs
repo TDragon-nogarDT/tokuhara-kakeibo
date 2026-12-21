@@ -262,7 +262,7 @@ try{
    await navigate(page,'共同費');await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).waitFor();
    assert(await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).isEnabled());
    await monthSelect(page).selectOption(fixture.month);await closeControl.getByRole('button',{name:'締めを解除',exact:true}).click();
-   await page.getByRole('button',{name:'締めを解除',exact:true}).last().click();
+   await click(page,'月締めを解除する');
    await closeControl.getByRole('button',{name:'この月を締める',exact:true}).waitFor();
    assert.deepEqual(JSON.parse(records.get('tokuhara-locked-v1')),[]);
    assert.equal(writes.filter(k=>k==='tokuhara-locked-v1').length,2);
