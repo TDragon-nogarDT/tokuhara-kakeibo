@@ -114,6 +114,7 @@ const select=async(page,label,value)=>{
 const navigate=async(page,tab)=>{await page.locator('nav').getByRole('button',{name:tab,exact:true}).click();};
 // The same interactive form UI serves joint and both personal scopes.
 async function expenseDraft(page,kind){
+ await page.clock.setFixedTime(new Date('2026-12-19T03:00:00Z'));
  await click(page,'＋ 支出を追加');
  const dialog=page.getByRole('dialog',{name:kind,exact:true});
  await dialog.waitFor({state:'visible'});
@@ -127,6 +128,8 @@ async function expenseDraft(page,kind){
  assert.equal(await amount.inputValue(),'100');
  assert(await dialog.getByRole('button',{name:'追加する（1件）',exact:true}).isEnabled());
  assert.equal(await dialog.getByRole('button',{name:'個別指定',exact:true}).count(),kind==='共同費'?1:0);
+ // Production row IDs use Date.now(); advance the frozen synthetic clock before adding a row.
+ await page.clock.setFixedTime(new Date('2026-12-19T03:00:00.001Z'));
  await dialog.getByRole('button',{name:'＋ 品目を追加',exact:true}).click();
  await dialog.getByLabel('品目2 名称',{exact:true}).waitFor();
  await dialog.getByRole('button',{name:'品目2 を削除',exact:true}).click();
