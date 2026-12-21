@@ -65,14 +65,14 @@ const onCommit=async(review,selected)=>{
  commits.push(...buildStatementExpenseRows({preview,selected,method:review.method,category:review.category,split:review.split,methods:VO,categories:vr.map(c=>c.id),makeId:()=>"synthetic-"+(attempts+1)}));
 };
 const root=aA(document.getElementById("root"));
-let historyReads=0;
+let historyReads=0,permissionGrants=0,permissionRechecks=0;
 const monitorRows=[{slot:"2026-12-19",status:"local-verified"},{slot:"2026-12-18",status:"review"}];
 const monitorRuntime={available:()=>true,getScope:()=>"staging:synthetic",controller:()=>({
- status:async()=>({configured:true,enabled:true,slot:"2026-12-20",jobStatus:"not-attempted",lastVerifiedSlot:"2026-12-19"}),
- folderAccess:async()=>({permission:props.allowFile?"granted":"denied"}),
+ status:async()=>({configured:true,enabled:true,slot:"2026-12-20",jobStatus:props.savedToday?"local-verified":"not-attempted",lastVerifiedSlot:props.savedToday?"2026-12-20":"2026-12-19"}),
+ folderAccess:async()=>({permission:props.allowFile?"granted":"denied",request:async()=>{permissionGrants++;props.allowFile=true;return "granted"}}),
  verifyLatest:async()=>({slot:"2026-12-19",status:props.fileMismatch?"mismatch":"matched",cloudSync:"unverified"}),
  ...(props.oldHistory?{}:{history:async()=>{historyReads++;return summarizeBackupHistory("2026-12-20",monitorRows)}})
-}),tick:async()=>{throw Error("Unexpected save")}};
+}),tick:async()=>{throw Error("Unexpected save")},refreshAfterPermission:async()=>{permissionRechecks++;props.savedToday=true;return {status:"local-verified"}}};
 const Monitor=createOneSyncPanel(A,monitorRuntime);
 function render(){
  h=theme==="light"?Jue:jn;
@@ -92,9 +92,9 @@ function render(){
  root.render(u.jsxs(A.Fragment,{children:[Jd(),u.jsx("main",{id:"fixture-panel","data-panel":panel,style:{width:"100%",maxWidth:740,margin:"0 auto",padding:8,minWidth:0},children:views[panel]()},panel)]}));
 }
 window.syntheticUi={
- show(name,t){panel=name;theme=t;props={};baseline={revision:"initial"};commits=[];attempts=0;historyReads=0;render();},
+ show(name,t){panel=name;theme=t;props={};baseline={revision:"initial"};commits=[];attempts=0;historyReads=0;permissionGrants=0;permissionRechecks=0;render();},
  patch(p){props={...props,...p};if(p.changeBaseline)baseline={revision:"changed"};render();},
- state(){return {commits,attempts,historyReads};}
+ state(){return {commits,attempts,historyReads,permissionGrants,permissionRechecks};}
 };
 `].join('\n');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'kakeibo-ui-'));
@@ -237,6 +237,14 @@ async function monitorFlow(page,theme){
  await patch(page,{oldHistory:false,allowFile:true});await click(p,'この端末の保存履歴を点検');await text(p,'日次：1 / 30 日');
  await click(p,'最新の端末保存ファイルを照合');await text(p,'端末ファイルは保存時と一致しています。');
  await patch(page,{fileMismatch:true});await click(p,'最新の端末保存ファイルを照合');await text(p,'端末ファイルが保存時の記録と一致しません。');await layout(page,'monitor file check');
+ // Rechecking a revoked temporary grant after permission approval must show
+ // today's verified journal rather than repeating the urgent warning.
+ await patch(page,{allowFile:false});await click(p,'この端末の保存履歴を点検');await text(p,'フォルダ権限がないため');
+ await click(p,'アクセスを許可');await text(p,'本日の端末保存・復号照合済みです。');await absent(p,'フォルダ権限がないため');
+ await patch(page,{allowFile:false});await click(p,'この端末の保存履歴を点検');
+ await text(p,'本日の端末保存は完了しています。');await absent(p,'フォルダ権限がないため');
+ const state=await page.evaluate(()=>window.syntheticUi.state());assert.equal(state.permissionGrants,1);assert.equal(state.permissionRechecks,1);
+ await layout(page,'monitor verified with renewed permission required');
 }
 try{
  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});

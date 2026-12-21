@@ -42,6 +42,9 @@ export function createOneSyncRuntime({getProjectId,requireSession,getSnapshot,wi
     status=await c.status();if(!live())return result;
    }else if(online)result={status:'skipped'};
    if(!status.configured||!status.enabled){report(null);return result}
+   // A verified record for today's JST slot needs no more saving. Reopening Chrome
+   // may reset a folder grant to 'prompt'; that does not undo the recorded save.
+   if(todayVerified(status)){report(null);return result}
    // Query permission only, never prompt or scan files. This is after the save path.
    let access=null;try{access=await c.folderAccess()}catch{access={permission:'unknown'}}
    if(!live())return result;
@@ -53,8 +56,18 @@ export function createOneSyncRuntime({getProjectId,requireSession,getSnapshot,wi
   }catch{report('端末のバックアップ設定・保存状態を点検できません。');return result.status==='not-ready'?{status:'unavailable'}:result}}).finally(()=>{busy=null});
   return busy;
  };
+ // A user's permission grant may arrive while the scheduled tick is still checking
+ // the previous permission. Wait for that exact run, then check the current session.
+ // runIfDue's daily journal still prevents duplicate or ambiguous-write retries.
+ const refreshAfterPermission=async()=>{
+  const scope=getScope(),revision=epoch,pending=busy;
+  if(!scope||!available())return {status:'not-ready'};
+  if(pending)await pending;
+  if(revision!==epoch||getScope()!==scope||!isActive())return {status:'not-ready'};
+  return tick();
+ };
  // The interval is the existing once-per-minute scheduler. UI subscribers do not initiate writes.
- return {getScope,available,supported,controller,tick,getHealth,subscribeHealth,start(){
+ return {getScope,available,supported,controller,tick,refreshAfterPermission,getHealth,subscribeHealth,start(){
   if(started)return;started=true;
   doc.addEventListener('visibilitychange',tick);win.addEventListener('online',tick);win.addEventListener('offline',tick);
   timer=win.setInterval(tick,60_000);void tick();
@@ -63,11 +76,14 @@ export function createOneSyncRuntime({getProjectId,requireSession,getSnapshot,wi
 
 const statusNames={'not-attempted':'本日未保存','claimed':'実行中または中断・要確認','local-verified':'本日の端末保存・復号照合済み','review':'要確認（本日は自動再試行しません）'};
 const historyNames={'not-attempted':'保存記録なし','claimed':'実行中または中断','local-verified':'端末保存・照合済みの記録','review':'要確認'};
+const todayVerified=status=>status?.jobStatus==='local-verified'&&typeof status.slot==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(status.slot)&&status.lastVerifiedSlot===status.slot;
 export function backupHealthMessage(status,access){
  if(!status?.configured||!status.enabled)return null;
  if(status.jobStatus==='review')return '本日の保存処理は要確認です。自動再試行しません。OneSyncと専用フォルダを確認してください。';
  if(status.jobStatus==='claimed')return '保存処理が実行中、または中断されています。状態を確認してください。';
+ if(todayVerified(status))return null;
  if(access?.permission==='unknown')return 'フォルダの権限状態を確認できません。';
+ if(access?.permission==='prompt')return '本日の自動保存はフォルダのアクセス許可待ちです。';
  if(access&&access.permission!=='granted')return 'フォルダ権限がないため、自動保存を実行できません。';
  const last=status.lastVerifiedSlot;
  if(!last)return '端末保存・照合済みの記録がまだありません。';
@@ -98,7 +114,7 @@ export function createOneSyncPanel(React,runtime){
   const life=React.useRef({active:true,task:false,enroll:null,scope:runtime.getScope()});
   const valid=()=>life.current.active&&runtime.getScope()===life.current.scope;
   const resetEnrollment=()=>{life.current.enroll?.cancel();life.current.enroll=null;setEnroll(null);setCode('');setOpt(false);setFolder(null)};
-  const refresh=async()=>{const c=runtime.controller(),s=await c.status();let a=null;try{if(s.configured)a=await c.folderAccess()}catch{a={permission:'unknown'}}if(valid()){setStatus(s);setAccess(a)}};
+  const refresh=async()=>{const c=runtime.controller(),s=await c.status();let a=null;try{if(s.configured)a=await c.folderAccess()}catch{a={permission:'unknown'}}if(valid()){setStatus(s);setAccess(a)}return {status:s,access:a}};
   React.useEffect(()=>{
    life.current.active=true;const check=()=>{if(!valid()){life.current.enroll?.cancel();onClose?.();return}if(document.visibilityState==='visible'&&!life.current.task)refresh().catch(()=>{})};
    if(runtime.available())refresh().catch(()=>{if(valid())setMessage('認証状態または端末の保存機能を確認してください。')});
@@ -127,7 +143,18 @@ export function createOneSyncPanel(React,runtime){
     status?.configured&&e('div',null,'専用フォルダ：内部ストレージ / ',FOLDER_NAME,e('br'),'OneSync：アップロードのみ（OneDriveへの転送はOneSyncで確認）'),
     status?.configured&&e('div',null,'最終端末保存日：',status.lastVerifiedSlot||'未確認',e('br'),statusNames[status.jobStatus]||'未確認',e('br'),'OneDrive到達：未確認'),
     health&&e('div',{role:'status','aria-live':'polite',style:{border:'1px solid #b77938',borderRadius:8,padding:9}},'⚠ ',health),
-    status?.configured&&access?.permission!=='granted'&&e('div',null,access?.permission==='unknown'?'フォルダ権限を確認できません。':'フォルダ権限が必要です。',btn('アクセスを許可',act(async()=>{const permission=await access.request();await refresh();if(valid())setMessage(permission==='granted'?'アクセスを許可しました。':'フォルダのアクセス権限が必要です。');if(permission==='granted'&&status.enabled)void runtime.tick()}),typeof access?.request!=='function')),
+    status?.configured&&access?.permission!=='granted'&&e('div',null,
+     e('div',null,todayVerified(status)?'本日の端末保存は完了しています。最新ファイルの再照合や翌日以降の保存には再許可が必要になる場合があります。':access?.permission==='unknown'?'フォルダ権限を確認できません。':'フォルダ権限が必要です。'),
+     e('small',null,'ブラウザによっては再読み込み・再起動後にフォルダ権限の許可が必要になります。「毎回許可」等の選択肢がある場合は利用できます。'),
+     btn('アクセスを許可',act(async()=>{
+      const permission=await access.request();if(!valid())return;
+      if(permission==='granted'&&status.enabled)await runtime.refreshAfterPermission();
+      if(!valid())return;
+      const current=await refresh();if(!valid())return;
+      if(todayVerified(current.status))setMessage('本日の端末保存・復号照合済みです。OneDrive到達は未確認です。');
+      else if(current.access?.permission==='granted')setMessage('フォルダへのアクセスを許可しました。保存状況を確認してください。');
+      else setMessage('フォルダのアクセス権限が必要です。ブラウザの許可状態を確認してください。');
+     }),typeof access?.request!=='function')),
     status?.configured&&btn(status.enabled?'自動保存を停止':'自動保存を再開',act(async()=>{await runtime.controller().setEnabled(!status.enabled);await refresh();void runtime.tick()})),
     status?.configured&&status.enabled&&btn('本日の保存を確認・実行',act(async()=>{const r=await runtime.tick();if(valid())setMessage(r.reason==='free-sync-size-limit'?'暗号化ファイルが10 MBを超えたため保存を中止しました。':r.status==='local-verified'?'端末保存・復号照合済み。OneDrive到達は未確認です。':r.status==='skipped'?'本日の状態を確認しました。':r.status==='setup-required'?'フォルダのアクセス権限を確認してください。':'処理結果を確認してください。');await refresh()})),
     status&&!status.configured&&!enroll&&btn('初期設定を開始',act(async()=>{const x=await runtime.controller().beginEnrollment();if(!valid()){x.cancel();return}life.current.enroll=x;setEnroll(x)})),
