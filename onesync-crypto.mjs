@@ -131,3 +131,45 @@ export async function runLocalBackup({now=Date.now,store,getSnapshot,destination
   return {status:'review',slot,phase};
  }
 }
+
+// Ordinary browser download: filename isolates production and staging from the old direct-save filter.
+export function downloadBackupName(id,scope){
+ check(uuid(id)&&scopeOk(scope),'INVALID_BACKUP_FILE');
+ return 'tk-kakeibo-download-'+(scope.startsWith('production:')?'prod':'stage')+'-'+id+'.tkb';
+}
+export function backupFileId(name,scope){
+ check(typeof name==='string'&&scopeOk(scope),'INVALID_BACKUP_FILE');
+ const match=/^tk-kakeibo-(?:(download-(?:prod|stage))-)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tkb$/.exec(name);
+ check(match&&(!match[1]||name===downloadBackupName(match[2],scope)),'INVALID_BACKUP_FILE');return match[2];
+}
+export function dispatchBackupDownload({name,bytes},{doc=globalThis.document,urlApi=globalThis.URL,later=globalThis.setTimeout}={}){
+ check(doc?.body&&typeof doc.createElement==='function'&&typeof urlApi?.createObjectURL==='function'&&typeof later==='function','DOWNLOAD_UNAVAILABLE');
+ const url=urlApi.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));let anchor;
+ try{anchor=doc.createElement('a');anchor.href=url;anchor.download=name;anchor.hidden=true;doc.body.appendChild(anchor);anchor.click()}
+ finally{try{anchor?.remove()}catch{}later(()=>urlApi.revokeObjectURL(url),60_000)}
+}
+export async function runDownloadBackup({now=Date.now,store,getSnapshot,key,assertSession,scope,dispatch,maxBytes}){
+ const slot=slotOf(now());let ticket=null,phase='capture';
+ try{check(keyOk(key)&&scopeOk(scope)&&typeof dispatch==='function','SETUP_REQUIRED');await assertSession()}
+ catch{return {status:'setup-required',slot}}
+ let claimed;try{claimed=await store.claim(slot,'download')}catch{return {status:'state-unavailable',slot}}
+ if(!claimed)return {status:'skipped',slot};
+ let reason;
+ try{
+  const snapshot=await getSnapshot();await assertSession();validated(snapshot);
+  const captured=Date.parse(snapshot._date),t=now();check(captured<=t+120000&&captured>=t-10*60000,'STALE_SNAPSHOT');
+  phase='encrypt';const archive=await sealLocalBackup(snapshot,key,{scope});
+  if(archive.bytes.length>maxBytes){reason='free-sync-size-limit';throw Error('FREE_SYNC_SIZE_LIMIT')}
+  const recovered=await unsealLocalBackup(archive.bytes,key,{expectedId:archive.id,expectedHash:archive.sha256,expectedScope:scope});
+  check(tkRestoreDeepEqual(snapshot,recovered),'BACKUP_VERIFY_MISMATCH');await assertSession();
+  ticket={id:archive.id,sha256:archive.sha256};phase='record';check(await store.record(slot,ticket)===true,'STATE_CONFLICT');
+  phase='write';await assertSession();check(slotOf(now())===slot,'DAY_CHANGED');
+  // The browser might block/cancel the request. Clicking is not proof of saving.
+  dispatch({name:downloadBackupName(archive.id,scope),bytes:archive.bytes});
+  phase='finish';check(await store.finish(slot,{status:'download-requested',ticket})===true,'STATE_CONFLICT');
+  return {status:'download-requested',slot,cloudSync:'unverified'};
+ }catch{
+  try{await store.finish(slot,{status:'review',ticket,phase})}catch{}
+  return {status:'review',slot,phase,...(reason?{reason}:{})};
+ }
+}

@@ -47,6 +47,18 @@ try{
   const latest=await make().verifyLatest();
   check(latest.slot==='2026-12-20'&&latest.status==='matched'&&latest.cloudSync==='unverified'&&captures===1&&await count()===2,'exact latest encrypted file read-only hash check');
   check(JSON.stringify(await store.getHistory('2026-12-19','2026-12-19'))===JSON.stringify([{slot:'2026-12-19',status:'local-verified'}]),'bounded metadata-only history');
+  // Mode switch preserves the existing nonextractable key and same-day journal.
+  const c2=make();await c2.setEnabled(false);await c2.setMode('download',{explicitOptIn:true});await c2.setEnabled(true);
+  const modeSetup=await store.getSetup();check(modeSetup.enabled===false&&modeSetup.downloadEnabled===true&&modeSetup.key.extractable===false,'old client disabled');
+  check((await c2.runIfDue({enabled:true})).status==='skipped','cross-mode daily guard');
+  time+=86400000;let archive;
+  const d=()=>createOneSyncController({getScope:()=>scope,assertSession:s=>s===scope,isActive:()=>active,getSnapshot:async()=>{captures++;return snapshot()},now:()=>time,dispatchDownload:x=>{check(!archive,'duplicate dispatch');archive=x}});
+  const requests=await Promise.all([d().runIfDue({enabled:true}),d().runIfDue({enabled:true})]);
+  check(requests.filter(r=>r.status==='download-requested').length===1&&archive,'one download request');
+  check((await d().status()).lastVerifiedSlot==='2026-12-20','request is not verified');
+  check((await d().verifyDownloaded({file:new File([archive.bytes],archive.name)})).status==='download-verified','manual verification');
+  check((await d().status()).lastVerifiedSlot==='2026-12-21','verified indexedDB state');
+  check(await count()===2,'download mode did not create folder file');
   other.close();otherUser.close();
   store.close();
   document.getElementById('status').textContent='PASS: native OPFS + IndexedDB reload, JST day rollover, pause, visibility and no duplicate';

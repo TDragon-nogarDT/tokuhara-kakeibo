@@ -23,6 +23,7 @@ run('ci/audit-financial-integrity.mjs',['--test',root]);
 run('ci/check-backup-generation.mjs',[root]);
 run('ci/check-browser-local-backup.mjs');
 run('ci/check-onesync-app-controller.mjs');
+run('ci/check-onesync-download.mjs');
 run('ci/check-onesync-runtime.mjs');
 run('ci/check-onesync-history.mjs');
 run('ci/check-onesync-alert.mjs');

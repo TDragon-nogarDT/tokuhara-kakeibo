@@ -1,10 +1,12 @@
 // Integration candidate only. No Firebase or Microsoft calls here; caller supplies the existing
 // authenticated read and app visibility guards. Never instantiate from a public smoke page.
-import {createRecoveryMaterial,importRecoveryCode,localFolderDestination,runLocalBackup,unsealLocalBackup,FOLDER_NAME} from './onesync-crypto.mjs';
+import {createRecoveryMaterial,importRecoveryCode,localFolderDestination,runLocalBackup,unsealLocalBackup,FOLDER_NAME,runDownloadBackup,downloadBackupName,backupFileId,dispatchBackupDownload} from './onesync-crypto.mjs';
 import {openLocalBackupStore} from './onesync-store.mjs';
 const check=(ok,code)=>{if(!ok)throw Error(code)};
 export const ONESYNC_FREE_MAX_BYTES=10_000_000;
 const slotOf=t=>new Date(t).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
+const modeOf=s=>s?.mode==='download'?'download':'folder';
+const enabledOf=s=>modeOf(s)==='download'?s?.downloadEnabled===true&&s.enabled===false:s?.enabled===true;
 const validScope=s=>typeof s==='string'&&/^(staging|production):[A-Za-z0-9_-]{1,128}$/.test(s);
 // Calendar math uses already-converted JST day labels, not the device timezone.
 const DAY=86400000,isoDay=t=>new Date(t).toISOString().slice(0,10);
@@ -19,19 +21,19 @@ export function summarizeBackupHistory(today,rows){
   if(!row||typeof row.slot!=='string')continue;
   try{dayTime(row.slot)}catch{continue}
   if(row.slot<monthlyFrom||row.slot>today)continue;
-  const status=['local-verified','claimed','review'].includes(row.status)?row.status:'review';
+  const status=['local-verified','download-requested','download-verified','claimed','review'].includes(row.status)?row.status:'review';
   // Ambiguous duplicate records must not be counted as verified.
   records.set(row.slot,records.has(row.slot)?'review':status);
  }
- const saved=[...records].filter(([,s])=>s==='local-verified').map(([d])=>d).sort().reverse();
+ const saved=[...records].filter(([,s])=>['local-verified','download-verified'].includes(s)).map(([d])=>d).sort().reverse();
  const daily=saved.filter(d=>d>=dailyFrom);
  const select=(from,key)=>{const seen=new Set();return saved.filter(d=>{if(d<from)return false;const k=key(d);if(seen.has(k))return false;seen.add(k);return true})};
  const weekly=select(weeklyFrom,d=>isoDay(monday(dayTime(d)))),monthly=select(monthlyFrom,d=>d.slice(0,7));
  const recent=Array.from({length:7},(_,i)=>{const slot=isoDay(end-i*DAY);return {slot,status:records.get(slot)??'not-attempted'}});
  return {today,dailyFrom,weeklyFrom,monthlyFrom,daily,weekly,monthly,distinctCount:new Set([...daily,...weekly,...monthly]).size,recordCount:saved.length,recent,cloudSync:'unverified'};
 }
-export function createOneSyncController({getScope,assertSession,isActive,getSnapshot,openStore=openLocalBackupStore,now=Date.now}){
- check([getScope,assertSession,isActive,getSnapshot,openStore,now].every(f=>typeof f==='function'),'INVALID_DEPENDENCIES');
+export function createOneSyncController({getScope,assertSession,isActive,getSnapshot,openStore=openLocalBackupStore,now=Date.now,dispatchDownload=dispatchBackupDownload}){
+ check([getScope,assertSession,isActive,getSnapshot,openStore,now,dispatchDownload].every(f=>typeof f==='function'),'INVALID_DEPENDENCIES');
  const scope=getScope();check(validScope(scope),'INVALID_SCOPE');
  const guard=()=>{check(getScope()===scope&&isActive()===true,'SESSION_OR_VISIBILITY_CHANGED');const result=assertSession(scope);check(result!==false&&!(result&&typeof result.then==='function'),'INVALID_SESSION_GUARD')};
  async function useStore(fn){
@@ -56,7 +58,10 @@ export function createOneSyncController({getScope,assertSession,isActive,getSnap
   },
   async status(){
    return useStore(async s=>{const setup=await s.getSetup(),slot=slotOf(now());const job=await s.getJob(slot),lastVerifiedSlot=await s.getLastVerified();guard();
-    return {configured:!!setup,enabled:setup?.enabled===true,lastVerifiedSlot,slot,jobStatus:job?.status??'not-attempted',cloudSync:'unverified'};
+    const lastVerifiedJob=lastVerifiedSlot?await s.getJob(lastVerifiedSlot):null;
+    const latestDownload=typeof s.getLatestDownload==='function'?await s.getLatestDownload():null;guard();
+    return {configured:!!setup,mode:modeOf(setup),enabled:enabledOf(setup),lastVerifiedSlot,lastVerifiedMethod:lastVerifiedJob?.method??'folder',slot,jobStatus:job?.status??'not-attempted',
+     latestDownload:latestDownload?{slot:latestDownload.slot,name:downloadBackupName(latestDownload.job.ticket.id,scope),status:latestDownload.job.status}:null,cloudSync:'unverified'};
    });
   },
   async history(){
@@ -94,11 +99,28 @@ export function createOneSyncController({getScope,assertSession,isActive,getSnap
     }catch(err){guard();return result(err?.name==='NotFoundError'?'missing':err?.name==='NotAllowedError'?'permission-required':'unavailable')}
    });
   },
+  async setMode(mode,{explicitOptIn}={}){
+   check(['folder','download'].includes(mode)&&explicitOptIn===true,'MODE_CONFIRMATION_REQUIRED');
+   return useStore(async s=>{const setup=await s.getSetup();guard();check(setup&&!enabledOf(setup)&&setup.enabled!==true&&setup.downloadEnabled!==true,'BACKUP_PAUSE_REQUIRED');
+    if(mode==='folder')localFolderDestination(setup.handle);
+    check(await s.setMode(mode),'BACKUP_PAUSE_REQUIRED');guard();return {mode,enabled:false};
+   });
+  },
+  async verifyDownloaded({file}){
+   return useStore(async s=>{
+    const setup=await s.getSetup(),entry=await s.getLatestDownload();guard();
+    check(setup&&entry&&file&&file.name===downloadBackupName(entry.job.ticket.id,scope)&&Number.isSafeInteger(file.size)&&file.size>0&&file.size<=ONESYNC_FREE_MAX_BYTES,'INVALID_BACKUP_FILE');
+    const bytes=new Uint8Array(await file.arrayBuffer());guard();check(bytes.length===file.size,'INVALID_BACKUP_FILE');
+    await unsealLocalBackup(bytes,setup.key,{expectedId:entry.job.ticket.id,expectedHash:entry.job.ticket.sha256,expectedScope:scope});guard();
+    check(await s.confirmDownload(entry.slot,entry.job.ticket),'STATE_CONFLICT');guard();
+    return {slot:entry.slot,status:'download-verified',cloudSync:'unverified'};
+   });
+  },
   async setEnabled(enabled){
    guard();check(typeof enabled==='boolean','INVALID_ENABLED');return useStore(async s=>{guard();check(await s.setEnabled(enabled),'SETUP_REQUIRED');return {enabled}});
   },
   async folderAccess(){
-   return useStore(async s=>{const setup=await s.getSetup();guard();if(!setup)return null;
+   return useStore(async s=>{const setup=await s.getSetup();guard();if(!setup||modeOf(setup)==='download')return null;
     const handle=setup.handle;localFolderDestination(handle);
     const permission=await handle.queryPermission({mode:'readwrite'});guard();
     return {permission,async request(){guard();check(typeof handle.requestPermission==='function','FOLDER_PERMISSION_REQUIRED');const result=await handle.requestPermission({mode:'readwrite'});guard();return result}};
@@ -110,11 +132,14 @@ export function createOneSyncController({getScope,assertSession,isActive,getSnap
    return useStore(async store=>{
     const setup=await store.getSetup();guard();
     if(!setup)return {status:'setup-required'};
-    if(setup.enabled!==true)return {status:'disabled'};
+    if(!enabledOf(setup))return {status:'disabled'};
     const slot=slotOf(now()),previous=await store.getJob(slot);guard();
     if(previous)return {status:'skipped',slot,jobStatus:previous.status,cloudSync:'unverified'};
+    const mode=modeOf(setup);
+    const stillEnabled=async()=>{guard();const current=await store.getSetup();check(enabledOf(current)&&modeOf(current)===mode,'BACKUP_PAUSED');guard()};
+    const snapshot=async()=>{await stillEnabled();const data=await getSnapshot(scope);await stillEnabled();return data};
+    if(mode==='download')return runDownloadBackup({now,store,getSnapshot:snapshot,key:setup.key,assertSession:stillEnabled,scope,dispatch:dispatchDownload,maxBytes:ONESYNC_FREE_MAX_BYTES});
     const target=localFolderDestination(setup.handle);let oversize=false;
-    const stillEnabled=async()=>{guard();check((await store.getSetup())?.enabled===true,'BACKUP_PAUSED');guard()};
     const destination={
      async permission(){await stillEnabled();await target.permission();guard()},
      async createOnly(archive){
@@ -124,16 +149,16 @@ export function createOneSyncController({getScope,assertSession,isActive,getSnap
      },
      async readExact(id){guard();const bytes=await target.readExact(id);guard();return bytes}
     };
-    const result=await runLocalBackup({now,store,getSnapshot:async()=>{await stillEnabled();const data=await getSnapshot(scope);await stillEnabled();return data},destination,key:setup.key,assertSession:stillEnabled,scope});
+    const result=await runLocalBackup({now,store,getSnapshot:snapshot,destination,key:setup.key,assertSession:stillEnabled,scope});
     return {...result,cloudSync:'unverified',...(oversize?{reason:'free-sync-size-limit'}:{})};
    });
   },
   // Independent recovery works without the browser's stored key. Preview ONLY: never write Firebase.
   async inspectRestore({file,recoveryCode}){
-   guard();check(file&&typeof file.name==='string'&&/^tk-kakeibo-[0-9a-f-]{36}\.tkb$/.test(file.name)&&Number.isSafeInteger(file.size)&&file.size>0&&file.size<=ONESYNC_FREE_MAX_BYTES,'INVALID_BACKUP_FILE');
-   const key=await importRecoveryCode(recoveryCode);guard();
+   guard();check(file&&typeof file.name==='string'&&Number.isSafeInteger(file.size)&&file.size>0&&file.size<=ONESYNC_FREE_MAX_BYTES,'INVALID_BACKUP_FILE');
+   const id=backupFileId(file.name,scope);const key=await importRecoveryCode(recoveryCode);guard();
    const bytes=new Uint8Array(await file.arrayBuffer());guard();check(bytes.length===file.size,'INVALID_BACKUP_FILE');
-   const snapshot=await unsealLocalBackup(bytes,key,{expectedId:file.name.slice(11,-4),expectedScope:scope});guard();
+   const snapshot=await unsealLocalBackup(bytes,key,{expectedId:id,expectedScope:scope});guard();
    return {status:'decrypted-preview',snapshot,origin:'unverified',applied:false};
   }
  };
