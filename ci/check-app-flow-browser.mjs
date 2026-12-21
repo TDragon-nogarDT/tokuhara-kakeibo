@@ -29,6 +29,7 @@ replaceOnce('readSnapshot:(db,key)=>_O(ic(db,S0(key)))','readSnapshot:(db,key)=>
 replaceOnce('const snapshot=await _O(dest);','const snapshot=await syntheticSnapshot(__tkAddonKey);');
 replaceOnce('const dest=ic(db,S0(__tkAddonKey));','const dest=null; /* synthetic bridge read only */');
 replaceOnce('Sle(ic(F.db,S0(pr(month))),snapshot=>','syntheticSubscribe(pr(month),snapshot=>');
+replaceOnce('Sle(ic(db,S0(Yh)),()=>refresh(),offline)','syntheticSubscribe(Yh,()=>refresh())');
 replaceOnce('tkOneSyncRuntime.start();','/* Background backup is independently tested; deliberately not started here. */');
 // Substitute only the runtime interface: the actual root notice and direct modal route are exercised.
 replaceOnce('const tkOneSyncRuntime=createOneSyncRuntime({getProjectId:()=>Yue.projectId,requireSession:()=>tkRequireReadSession(),getSnapshot:()=>tkExportBackupSnapshot()});',`
@@ -90,7 +91,7 @@ const server=http.createServer(async(req,res)=>{
  const current=()=>JSON.stringify(records.get(key)??null);
  const headers={'Content-Type':'application/json',ETag:etag(key)};
  if(req.method==='GET'){reads.push(key);return reply(200,current(),headers);}
- if(req.method!=='PUT'||![monthKey,'tokuhara-last-update-v1'].includes(key)){
+ if(req.method!=='PUT'||![monthKey,'tokuhara-last-update-v1','tokuhara-locked-v1'].includes(key)){
   rejected.push([req.method,key]);return reply(403,'read only');
  }
  if(req.headers['if-match']!==etag(key)){rejected.push(['ETag',key]);return reply(412,current(),headers);}
@@ -112,6 +113,32 @@ const select=async(page,label,value)=>{
  await control.selectOption(value);
 };
 const navigate=async(page,tab)=>{await page.locator('nav').getByRole('button',{name:tab,exact:true}).click();};
+// The same interactive form UI serves joint and both personal scopes.
+async function expenseDraft(page,kind){
+ await page.clock.setFixedTime(new Date('2026-12-19T03:00:00Z'));
+ await click(page,'＋ 支出を追加');
+ const dialog=page.getByRole('dialog',{name:kind,exact:true});
+ await dialog.waitFor({state:'visible'});
+ const name=dialog.getByLabel('品目1 名称',{exact:true}),amount=dialog.getByLabel('品目1 金額',{exact:true});
+ await dialog.getByLabel('店名・用途',{exact:true}).fill('合成フォーム確認');
+ await name.fill('合成品目');await amount.fill('100');
+ const category=dialog.getByRole('button',{name:/食費/,exact:false}).first();
+ await category.click();assert.equal(await category.getAttribute('aria-pressed'),'true');
+ await dialog.getByRole('button',{name:'品目1 税設定（内税）',exact:true}).click();
+ await dialog.getByRole('button',{name:'品目1 税設定（外税10%）',exact:true}).waitFor();
+ assert.equal(await amount.inputValue(),'100');
+ assert(await dialog.getByRole('button',{name:'追加する（1件）',exact:true}).isEnabled());
+ assert.equal(await dialog.getByRole('button',{name:'個別指定',exact:true}).count(),kind==='共同費'?1:0);
+ // Production row IDs use Date.now(); advance the frozen synthetic clock before adding a row.
+ await page.clock.setFixedTime(new Date('2026-12-19T03:00:00.001Z'));
+ await dialog.getByRole('button',{name:'＋ 品目を追加',exact:true}).click();
+ await dialog.getByLabel('品目2 名称',{exact:true}).waitFor();
+ await dialog.getByRole('button',{name:'品目2 を削除',exact:true}).click();
+ await dialog.getByLabel('品目2 名称',{exact:true}).waitFor({state:'hidden'});
+ assert.equal(await name.inputValue(),'合成品目');
+ await dialog.getByRole('button',{name:'閉じる',exact:true}).click();
+ await dialog.waitFor({state:'hidden'});
+}
 const monthSelect=page=>page.locator('select').filter({has:page.locator('option[value="2026-12"]')}).first();
 const query=async(page,expected)=>{
  await navigate(page,'レポート');await click(page,'照会');
@@ -150,12 +177,15 @@ try{
    assert.equal(writes.length,0,'notice must not write household data');
    await navigate(page,'共同費');await visible(page,'検証用共同費',true);await visible(page,'検証用個人立替',true);
    await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).waitFor({state:'visible'});
+   await expenseDraft(page,'共同費');
    const rowAction=page.getByRole('button',{name:'検証用共同費の操作',exact:true});await rowAction.click();
    await visible(page,'編集',true);await visible(page,'削除',true);await rowAction.click();
    await click(page,'🏠 固定費');await visible(page,'検証用固定費',true);
    await page.getByRole('button',{name:'＋ 項目を追加',exact:true}).waitFor({state:'visible'});
    await click(page,'💳 変動費');
    await navigate(page,'個人費');await visible(page,'検証用個人費',true);await visible(page,'検証用定期費',true);await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).waitFor({state:'visible'});
+   await expenseDraft(page,'個人費');
+   assert.equal(writes.length,0,'cancelled joint/personal drafts do not write');
    await navigate(page,'管理');await visible(page,'振込管理');
    await navigate(page,'レポート');await visible(page,'家族全体の収支');await visible(page,'¥214,700',true);
    await click(page,'年間');await visible(page,'2026年 家族全体の収支');await visible(page,'比較可能 1 / 12 ヶ月');await visible(page,'¥214,700',true);
@@ -204,6 +234,40 @@ try{
    await page.reload();await monthSelect(page).waitFor({state:'visible'});
    await navigate(page,'共同費');await visible(page,'総合試験新規',true);
    await query(page,'¥3,901');
+   // Close the actual selected month through the common control. Only registry writes permitted.
+   const closeControl=page.locator('.tk-month-close-control');
+   const beforeClose=new Map(records);
+   await closeControl.getByRole('button',{name:'この月を締める',exact:true}).click();
+   await click(page,'月全体を締める');
+   await closeControl.getByRole('button',{name:'締めを解除',exact:true}).waitFor();
+   assert.deepEqual(JSON.parse(records.get('tokuhara-locked-v1')),[fixture.month]);
+   for(const [key,value] of beforeClose)if(key!=='tokuhara-locked-v1')assert.equal(records.get(key),value,key+' unchanged');
+   await navigate(page,'共同費');
+   assert(await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).isDisabled());
+   assert.equal(await page.getByRole('button',{name:'検証用共同費の操作',exact:true}).count(),0);
+   await click(page,'🏠 固定費');
+   assert.equal(await page.getByRole('button',{name:'＋ 項目を追加',exact:true}).count(),0);
+   await navigate(page,'個人費');
+   assert(await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).isDisabled());
+   assert.equal(await page.getByRole('button',{name:'検証用個人費の操作',exact:true}).count(),0);
+   assert.equal(await page.getByRole('button',{name:/使う月の収入を(修正|入力)/}).count(),0);
+   await navigate(page,'管理');await visible(page,'振込管理');
+   for(const input of await page.locator('input[type=date]').all())assert(await input.isDisabled());
+   await click(page,'💼 資産');await visible(page,'残高を保存',true);
+   assert(await page.getByRole('button',{name:'残高を保存',exact:true}).isDisabled());
+   await query(page,'¥3,901');
+   await page.reload();await closeControl.getByRole('button',{name:'締めを解除',exact:true}).waitFor();
+   await monthSelect(page).selectOption(fixture.prior);
+   await closeControl.getByRole('button',{name:'この月を締める',exact:true}).waitFor();
+   await navigate(page,'共同費');await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).waitFor();
+   assert(await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).isEnabled());
+   await monthSelect(page).selectOption(fixture.month);await closeControl.getByRole('button',{name:'締めを解除',exact:true}).click();
+   await click(page,'月締めを解除する');
+   await closeControl.getByRole('button',{name:'この月を締める',exact:true}).waitFor();
+   assert.deepEqual(JSON.parse(records.get('tokuhara-locked-v1')),[]);
+   assert.equal(writes.filter(k=>k==='tokuhara-locked-v1').length,2);
+   assert(await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).isEnabled());
+   console.log('PASS: month close, all tab permissions, read-only reporting, reload, month isolation and reopen '+width);
    assert.equal(writes.filter(k=>k===monthKey).length,1,'reload and month change are read-only');
    assert(reads.includes(priorKey)&&reads.includes(monthKey));
    assert.deepEqual(rejected,[],'unexpected synthetic HTTP operation');

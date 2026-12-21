@@ -42,6 +42,14 @@ export function createOneSyncRuntime({getProjectId,requireSession,getSnapshot,wi
     status=await c.status();if(!live())return result;
    }else if(online)result={status:'skipped'};
    if(!status.configured||!status.enabled){report(null);return result}
+   // A verified record for today's JST slot needs no more saving. Reopening Chrome
+   // may reset a folder grant to 'prompt'; that does not undo the recorded save.
+   if(todayVerified(status)){report(null);return result}
+   if(status.mode==='download'){
+    let message=backupHealthMessage(status,null);
+    if(!message&&status.jobStatus==='not-attempted')message=win.navigator.onLine===false?'オフラインのため本日の自動ダウンロードを待機しています。':'本日のダウンロード要求を確認できません。';
+    report(message);return result;
+   }
    // Query permission only, never prompt or scan files. This is after the save path.
    let access=null;try{access=await c.folderAccess()}catch{access={permission:'unknown'}}
    if(!live())return result;
@@ -53,21 +61,39 @@ export function createOneSyncRuntime({getProjectId,requireSession,getSnapshot,wi
   }catch{report('端末のバックアップ設定・保存状態を点検できません。');return result.status==='not-ready'?{status:'unavailable'}:result}}).finally(()=>{busy=null});
   return busy;
  };
+ // A user's permission grant may arrive while the scheduled tick is still checking
+ // the previous permission. Wait for that exact run, then check the current session.
+ // runIfDue's daily journal still prevents duplicate or ambiguous-write retries.
+ const refreshAfterPermission=async()=>{
+  const scope=getScope(),revision=epoch,pending=busy;
+  if(!scope||!available())return {status:'not-ready'};
+  if(pending)await pending;
+  if(revision!==epoch||getScope()!==scope||!isActive())return {status:'not-ready'};
+  return tick();
+ };
  // The interval is the existing once-per-minute scheduler. UI subscribers do not initiate writes.
- return {getScope,available,supported,controller,tick,getHealth,subscribeHealth,start(){
+ return {getScope,available,supported,controller,tick,refreshAfterPermission,getHealth,subscribeHealth,start(){
   if(started)return;started=true;
   doc.addEventListener('visibilitychange',tick);win.addEventListener('online',tick);win.addEventListener('offline',tick);
   timer=win.setInterval(tick,60_000);void tick();
  },stop(){if(!started)return;started=false;epoch++;doc.removeEventListener('visibilitychange',tick);win.removeEventListener('online',tick);win.removeEventListener('offline',tick);win.clearInterval(timer);publish(null,null)}};
 }
 
-const statusNames={'not-attempted':'本日未保存','claimed':'実行中または中断・要確認','local-verified':'本日の端末保存・復号照合済み','review':'要確認（本日は自動再試行しません）'};
-const historyNames={'not-attempted':'保存記録なし','claimed':'実行中または中断','local-verified':'端末保存・照合済みの記録','review':'要確認'};
+const statusNames={'not-attempted':'本日未保存','claimed':'実行中または中断・要確認','local-verified':'本日の端末保存・復号照合済み','download-requested':'本日のダウンロード要求済み（保存未確認）','download-verified':'本日の選択ファイル・復号照合済み','review':'要確認（本日は自動再試行しません）'};
+const historyNames={'not-attempted':'保存記録なし','claimed':'実行中または中断','local-verified':'端末保存・照合済みの記録','download-requested':'ダウンロード要求のみ（未照合）','download-verified':'選択ファイル・照合済みの記録','review':'要確認'};
+const todayVerified=status=>['local-verified','download-verified'].includes(status?.jobStatus)&&typeof status.slot==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(status.slot)&&status.lastVerifiedSlot===status.slot;
 export function backupHealthMessage(status,access){
  if(!status?.configured||!status.enabled)return null;
- if(status.jobStatus==='review')return '本日の保存処理は要確認です。自動再試行しません。OneSyncと専用フォルダを確認してください。';
+ if(status.jobStatus==='review')return '本日の保存処理は要確認です。自動再試行しません。OneSyncと保存先を確認してください。';
  if(status.jobStatus==='claimed')return '保存処理が実行中、または中断されています。状態を確認してください。';
+ if(todayVerified(status))return null;
+ if(status.mode==='download'){
+  if(!status.lastVerifiedSlot||Date.parse(status.slot)-Date.parse(status.lastVerifiedSlot)>=7*86400000)return 'バックアップの保存・転送を確認し、OneDrive設定でファイルを照合してください。';
+  if(status.jobStatus==='download-requested')return null;
+  return null;
+ }
  if(access?.permission==='unknown')return 'フォルダの権限状態を確認できません。';
+ if(access?.permission==='prompt')return '本日の自動保存はフォルダのアクセス許可待ちです。';
  if(access&&access.permission!=='granted')return 'フォルダ権限がないため、自動保存を実行できません。';
  const last=status.lastVerifiedSlot;
  if(!last)return '端末保存・照合済みの記録がまだありません。';
@@ -85,6 +111,8 @@ const errorText=err=>{
  if(code.includes('BACKUP_SCOPE'))return 'この環境・アカウント用のバックアップではありません。';
  if(code.includes('FOLDER_PERMISSION'))return 'フォルダへのアクセスを許可してください。';
  if(code.includes('SETUP_EXISTS'))return '既に設定されています。復旧キーは上書きしません。';
+ if(code.includes('BACKUP_PAUSE_REQUIRED'))return '先に自動保存を停止してください。';
+ if(code.includes('BACKUP_HASH_MISMATCH')||code.includes('INVALID_BACKUP_FILE'))return '対象の暗号化ファイルと一致しません。ファイル名・内容を確認してください。';
  if(code.includes('HISTORY_UNAVAILABLE'))return '保存履歴を読み込めません。アプリを更新してもう一度確認してください。';
  return '操作を完了できませんでした。認証・画面表示・フォルダの権限を確認してください。';
 };
@@ -94,11 +122,11 @@ export function createOneSyncPanel(React,runtime){
  return function OneSyncPanel({onRestore,onClose}){
   const [status,setStatus]=React.useState(null),[access,setAccess]=React.useState(null),[enroll,setEnroll]=React.useState(null),
    [code,setCode]=React.useState(''),[opt,setOpt]=React.useState(false),[folder,setFolder]=React.useState(null),
-   [file,setFile]=React.useState(null),[restoreCode,setRestoreCode]=React.useState(''),[busy,setBusy]=React.useState(false),[message,setMessage]=React.useState(''),[history,setHistory]=React.useState(null),[fileCheck,setFileCheck]=React.useState(null);
+   [file,setFile]=React.useState(null),[restoreCode,setRestoreCode]=React.useState(''),[busy,setBusy]=React.useState(false),[message,setMessage]=React.useState(''),[history,setHistory]=React.useState(null),[fileCheck,setFileCheck]=React.useState(null),[modeOpt,setModeOpt]=React.useState(false),[checkFile,setCheckFile]=React.useState(null);
   const life=React.useRef({active:true,task:false,enroll:null,scope:runtime.getScope()});
   const valid=()=>life.current.active&&runtime.getScope()===life.current.scope;
   const resetEnrollment=()=>{life.current.enroll?.cancel();life.current.enroll=null;setEnroll(null);setCode('');setOpt(false);setFolder(null)};
-  const refresh=async()=>{const c=runtime.controller(),s=await c.status();let a=null;try{if(s.configured)a=await c.folderAccess()}catch{a={permission:'unknown'}}if(valid()){setStatus(s);setAccess(a)}};
+  const refresh=async()=>{const c=runtime.controller(),s=await c.status();let a=null;try{if(s.configured&&s.mode!=='download')a=await c.folderAccess()}catch{a={permission:'unknown'}}if(valid()){setStatus(s);setAccess(a)}return {status:s,access:a}};
   React.useEffect(()=>{
    life.current.active=true;const check=()=>{if(!valid()){life.current.enroll?.cancel();onClose?.();return}if(document.visibilityState==='visible'&&!life.current.task)refresh().catch(()=>{})};
    if(runtime.available())refresh().catch(()=>{if(valid())setMessage('認証状態または端末の保存機能を確認してください。')});
@@ -114,22 +142,49 @@ export function createOneSyncPanel(React,runtime){
   const supported=runtime.available();
   // Recovery is also available on browsers that can decrypt but do not support directory handles.
   const canRestore=typeof crypto!=='undefined'&&!!crypto.subtle;
+  const isDownload=status?.mode==='download',pattern=runtime.getScope()?.startsWith('production:')?'tk-kakeibo-download-prod-????????-????-????-????-????????????.tkb':'tk-kakeibo-download-stage-????????-????-????-????-????????????.tkb';
   const health=backupHealthMessage(status,access);
   // The detailed report is an explicit read-only snapshot, not a background folder scan.
   const currentHistory=history?.today===status?.slot&&history?.recent?.[0]?.status===status?.jobStatus?history:null;
   return e('div',{style:{overflowY:'auto',minHeight:0,display:'grid',gap:12,paddingBottom:8,fontSize:13,lineHeight:1.6},'aria-label':'OneDriveバックアップ'},
    e('strong',{style:{fontSize:16}},'OneDrive 暗号化バックアップ'),
-   e('div',null,'追加課金なし。アプリを開いている間（オンライン時）に、1日1回、暗号化ファイルを端末へ保存します。アプリを閉じている間は保存されません。'),
+   e('div',null,'追加課金なし。アプリを開いている間（オンライン時）に、1日1回、暗号化バックアップを実行します。アプリを閉じている間は実行されません。'),
    !supported&&e('div',{role:'status'},'このブラウザではフォルダへの直接保存に対応していません。対応するChrome等で設定してください。'),
    supported&&e('section',{style:section},
     e('strong',null,'自動バックアップ設定'),
     status?e('div',null,status.configured?(status.enabled?'有効':'停止中'):'未設定'):e('div',null,'設定を確認中…'),
-    status?.configured&&e('div',null,'専用フォルダ：内部ストレージ / ',FOLDER_NAME,e('br'),'OneSync：アップロードのみ（OneDriveへの転送はOneSyncで確認）'),
-    status?.configured&&e('div',null,'最終端末保存日：',status.lastVerifiedSlot||'未確認',e('br'),statusNames[status.jobStatus]||'未確認',e('br'),'OneDrive到達：未確認'),
+    status?.configured&&e('div',null,'保存方式：',isDownload?'自動ダウンロード（フォルダ許可不要）':'専用フォルダへの直接保存',e('br'),isDownload?'保存先：Chromeのダウンロード先':'専用フォルダ：内部ストレージ / '+FOLDER_NAME,e('br'),'OneSync：アップロードのみ（OneDriveへの転送はOneSyncで確認）'),
+    status?.configured&&!status.enabled&&e('details',null,e('summary',null,'保存方式を変更'),
+     e('p',null,isDownload?'直接保存へ戻す場合、OneSyncの端末フォルダを「'+FOLDER_NAME+'」に戻してください。':'ダウンロード方式では端末への保存完了をアプリから直接確認できません。従来の復旧コードは変更されません。'),
+     e('p',null,isDownload?'直接保存の対象パターン：tk-kakeibo-????????-????-????-????-????????????.tkb':'OneSyncの端末フォルダ：Download、アップロードのみ、サブフォルダ除外・名前でファイルを選択を有効にし、対象パターンを次の1行に限定してください。'),
+     !isDownload&&e('code',{style:{overflowWrap:'anywhere',userSelect:'all'}},pattern),
+     e('label',null,e('input',{type:'checkbox',checked:modeOpt,onChange:x=>setModeOpt(x.target.checked)}),'OneSyncの設定と同期対象を確認しました'),
+     btn(isDownload?'直接保存に切り替える':'自動ダウンロードに切り替える',act(async()=>{await runtime.controller().setMode(isDownload?'folder':'download',{explicitOptIn:modeOpt});setModeOpt(false);setHistory(null);setFileCheck(null);await refresh();setMessage('保存方式を変更しました。同期設定を確認してから自動保存を再開してください。')}),!modeOpt)
+    ),
+    status?.configured&&e('div',null,'最終'+(isDownload||status.lastVerifiedMethod==='download'?'ファイル照合日：':'端末保存日：'),status.lastVerifiedSlot||'未確認',e('br'),statusNames[status.jobStatus]||'未確認',e('br'),'OneDrive到達：未確認'),
     health&&e('div',{role:'status','aria-live':'polite',style:{border:'1px solid #b77938',borderRadius:8,padding:9}},'⚠ ',health),
-    status?.configured&&access?.permission!=='granted'&&e('div',null,access?.permission==='unknown'?'フォルダ権限を確認できません。':'フォルダ権限が必要です。',btn('アクセスを許可',act(async()=>{const permission=await access.request();await refresh();if(valid())setMessage(permission==='granted'?'アクセスを許可しました。':'フォルダのアクセス権限が必要です。');if(permission==='granted'&&status.enabled)void runtime.tick()}),typeof access?.request!=='function')),
+    status?.configured&&!isDownload&&access?.permission!=='granted'&&e('div',null,
+     e('div',null,todayVerified(status)?'本日の端末保存は完了しています。最新ファイルの再照合や翌日以降の保存には再許可が必要になる場合があります。':access?.permission==='unknown'?'フォルダ権限を確認できません。':'フォルダ権限が必要です。'),
+     e('small',null,'ブラウザによっては再読み込み・再起動後にフォルダ権限の許可が必要になります。「毎回許可」等の選択肢がある場合は利用できます。'),
+     btn('アクセスを許可',act(async()=>{
+      const permission=await access.request();if(!valid())return;
+      if(permission==='granted'&&status.enabled)await runtime.refreshAfterPermission();
+      if(!valid())return;
+      const current=await refresh();if(!valid())return;
+      if(todayVerified(current.status))setMessage('本日の端末保存・復号照合済みです。OneDrive到達は未確認です。');
+      else if(current.access?.permission==='granted')setMessage('フォルダへのアクセスを許可しました。保存状況を確認してください。');
+      else setMessage('フォルダのアクセス権限が必要です。ブラウザの許可状態を確認してください。');
+     }),typeof access?.request!=='function')),
     status?.configured&&btn(status.enabled?'自動保存を停止':'自動保存を再開',act(async()=>{await runtime.controller().setEnabled(!status.enabled);await refresh();void runtime.tick()})),
-    status?.configured&&status.enabled&&btn('本日の保存を確認・実行',act(async()=>{const r=await runtime.tick();if(valid())setMessage(r.reason==='free-sync-size-limit'?'暗号化ファイルが10 MBを超えたため保存を中止しました。':r.status==='local-verified'?'端末保存・復号照合済み。OneDrive到達は未確認です。':r.status==='skipped'?'本日の状態を確認しました。':r.status==='setup-required'?'フォルダのアクセス権限を確認してください。':'処理結果を確認してください。');await refresh()})),
+    status?.configured&&status.enabled&&btn('本日の保存を確認・実行',act(async()=>{const r=await runtime.tick();if(valid())setMessage(r.reason==='free-sync-size-limit'?'暗号化ファイルが10 MBを超えたため保存を中止しました。':r.status==='local-verified'?'端末保存・復号照合済み。OneDrive到達は未確認です。':r.status==='skipped'?'本日の状態を確認しました。':r.status==='setup-required'?'フォルダのアクセス権限を確認してください。':r.status==='download-requested'?'ダウンロード要求済み。保存完了・OneDrive到達は未確認です。':'処理結果を確認してください。');await refresh()})),
+    isDownload&&status?.configured&&e('small',null,'端末保存の完了とOneDrive到達は自動確認できません。OneSyncの履歴・OneDriveのファイルをご確認ください。同じ日は方式を切り替えても再実行しません。'),
+    status?.latestDownload&&e('div',{style:section},e('strong',null,'最新のダウンロードファイルを照合'),
+     e('div',{style:{overflowWrap:'anywhere'}},status.latestDownload.slot,'：',status.latestDownload.name),
+     e('div',null,status.latestDownload.status==='download-verified'?'選択ファイル・復号照合済み':'未照合'),
+     e('input',{type:'file',accept:'.tkb',style:field,onChange:x=>setCheckFile(x.target.files?.[0]||null)}),
+     btn('選択したファイルを照合',act(async()=>{await runtime.controller().verifyDownloaded({file:checkFile});if(valid()){setCheckFile(null);setMessage('選択ファイルのSHA-256・復号照合済み。OneDrive到達は未確認です。');await refresh()}}),!checkFile),
+     e('small',null,'選択したファイルと生成時の記録を照合します。取得元・OneDriveへの到達を証明するものではありません。')
+    ),
     status&&!status.configured&&!enroll&&btn('初期設定を開始',act(async()=>{const x=await runtime.controller().beginEnrollment();if(!valid()){x.cancel();return}life.current.enroll=x;setEnroll(x)})),
     enroll&&e('div',{style:{display:'grid',gap:10}},
      e('strong',null,'復旧コード（安全な場所に別途保管）'),
@@ -160,14 +215,14 @@ export function createOneSyncPanel(React,runtime){
      e('details',null,e('summary',null,'保管目安の日付'),e('div',null,'日次：',currentHistory.daily.join('、')||'なし'),e('div',null,'週次：',currentHistory.weekly.join('、')||'なし'),e('div',null,'月次：',currentHistory.monthly.join('、')||'なし')),
      e('details',null,e('summary',null,'直近7日間の記録'),...currentHistory.recent.map(r=>e('div',{key:r.slot},r.slot,'：',historyNames[r.status]||'要確認')))
     ),
-    e('small',null,'この端末・ブラウザ・アカウントの過去の保存記録だけを集計します。ファイルの現存やOneDrive到達は未照合です。記録がない日には未設定・未起動の日も含まれます。ファイルの削除は行いません。'),
-    status.lastVerifiedSlot&&btn('最新の端末保存ファイルを照合',act(async()=>{
+    e('small',null,'この端末・ブラウザ・アカウントの照合済み記録だけを集計します。ダウンロード要求のみは保管世代に数えません。ファイルの現存やOneDrive到達は未照合です。記録がない日には未設定・未起動の日も含まれます。ファイルの削除は行いません。'),
+    !isDownload&&status.lastVerifiedMethod!=='download'&&status.lastVerifiedSlot&&btn('最新の端末保存ファイルを照合',act(async()=>{
      setFileCheck(null);const c=runtime.controller();if(typeof c.verifyLatest!=='function')throw Error('HISTORY_UNAVAILABLE');
      const report=await c.verifyLatest();await refresh();if(valid())setFileCheck(report);
     }),access?.permission!=='granted'),
     fileCheck?.slot===status.lastVerifiedSlot&&fileCheck&&e('div',{role:'status','aria-live':'polite'},
      fileCheck.slot,'：',({'matched':'端末ファイルは保存時と一致しています。','missing':'端末に該当ファイルが見つかりません。','mismatch':'端末ファイルが保存時の記録と一致しません。','permission-required':'フォルダ権限を確認してください。','unavailable':'端末ファイルを確認できません。'})[fileCheck.status]||'照合できません。',' OneDrive到達は未確認です。'),
-    e('small',null,'ファイル照合は最新の1件だけを読み取り、保存時の暗号化ファイルの照合値と比較します。復元・削除・クラウド照会はしません。')
+    !isDownload&&e('small',null,'ファイル照合は最新の1件だけを読み取り、保存時の暗号化ファイルの照合値と比較します。復元・削除・クラウド照会はしません。')
    ),
    canRestore&&e('section',{style:section},
     e('strong',null,'暗号化バックアップから復元'),

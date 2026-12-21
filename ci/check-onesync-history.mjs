@@ -27,4 +27,9 @@ assert.equal(backupHealthMessage(s,{permission:'granted'}),null);assert.match(ba
 assert.match(backupHealthMessage({...s,lastVerifiedSlot:null},null),/まだありません/);assert.match(backupHealthMessage({...s,lastVerifiedSlot:'2026-12-21'},null),/未来/);
 assert.match(backupHealthMessage({...s,jobStatus:'review'},null),/自動再試行しません/);assert.match(backupHealthMessage({...s,jobStatus:'claimed'},null),/中断/);assert.match(backupHealthMessage(s,{permission:'denied'}),/権限/);
 assert.equal(backupHealthMessage({...s,enabled:false},{permission:'denied'}),null);
+const saved={...s,jobStatus:'local-verified',lastVerifiedSlot:today};
+for(const permission of ['prompt','denied','unknown','granted'])assert.equal(backupHealthMessage(saved,{permission}),null);
+assert.match(backupHealthMessage({...saved,jobStatus:'review'},{permission:'prompt'}),/要確認/);
+assert.match(backupHealthMessage({...saved,jobStatus:'not-attempted'},{permission:'prompt'}),/許可待ち/);
+assert.match(backupHealthMessage({...saved,lastVerifiedSlot:'2026-12-19'},{permission:'prompt'}),/許可待ち/);
 console.log('PASS: read-only scoped JST history, rolling day/week/month coverage, overlapping generations, stale/failed/paused states, cache compatibility');
