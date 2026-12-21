@@ -112,6 +112,29 @@ const select=async(page,label,value)=>{
  await control.selectOption(value);
 };
 const navigate=async(page,tab)=>{await page.locator('nav').getByRole('button',{name:tab,exact:true}).click();};
+// The same interactive form UI serves joint and both personal scopes.
+async function expenseDraft(page,kind){
+ await click(page,'＋ 支出を追加');
+ const dialog=page.getByRole('dialog',{name:kind,exact:true});
+ await dialog.waitFor({state:'visible'});
+ const name=dialog.getByLabel('品目1 名称',{exact:true}),amount=dialog.getByLabel('品目1 金額',{exact:true});
+ await dialog.getByLabel('店名・用途',{exact:true}).fill('合成フォーム確認');
+ await name.fill('合成品目');await amount.fill('100');
+ const category=dialog.getByRole('button',{name:/食費/,exact:false}).first();
+ await category.click();assert.equal(await category.getAttribute('aria-pressed'),'true');
+ await dialog.getByRole('button',{name:'品目1 税設定（内税）',exact:true}).click();
+ await dialog.getByRole('button',{name:'品目1 税設定（外税10%）',exact:true}).waitFor();
+ assert.equal(await amount.inputValue(),'100');
+ assert(await dialog.getByRole('button',{name:'追加する（1件）',exact:true}).isEnabled());
+ assert.equal(await dialog.getByRole('button',{name:'個別指定',exact:true}).count(),kind==='共同費'?1:0);
+ await dialog.getByRole('button',{name:'＋ 品目を追加',exact:true}).click();
+ await dialog.getByLabel('品目2 名称',{exact:true}).waitFor();
+ await dialog.getByRole('button',{name:'品目2 を削除',exact:true}).click();
+ await dialog.getByLabel('品目2 名称',{exact:true}).waitFor({state:'hidden'});
+ assert.equal(await name.inputValue(),'合成品目');
+ await dialog.getByRole('button',{name:'閉じる',exact:true}).click();
+ await dialog.waitFor({state:'hidden'});
+}
 const monthSelect=page=>page.locator('select').filter({has:page.locator('option[value="2026-12"]')}).first();
 const query=async(page,expected)=>{
  await navigate(page,'レポート');await click(page,'照会');
@@ -150,12 +173,15 @@ try{
    assert.equal(writes.length,0,'notice must not write household data');
    await navigate(page,'共同費');await visible(page,'検証用共同費',true);await visible(page,'検証用個人立替',true);
    await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).waitFor({state:'visible'});
+   await expenseDraft(page,'共同費');
    const rowAction=page.getByRole('button',{name:'検証用共同費の操作',exact:true});await rowAction.click();
    await visible(page,'編集',true);await visible(page,'削除',true);await rowAction.click();
    await click(page,'🏠 固定費');await visible(page,'検証用固定費',true);
    await page.getByRole('button',{name:'＋ 項目を追加',exact:true}).waitFor({state:'visible'});
    await click(page,'💳 変動費');
    await navigate(page,'個人費');await visible(page,'検証用個人費',true);await visible(page,'検証用定期費',true);await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).waitFor({state:'visible'});
+   await expenseDraft(page,'個人費');
+   assert.equal(writes.length,0,'cancelled joint/personal drafts do not write');
    await navigate(page,'管理');await visible(page,'振込管理');
    await navigate(page,'レポート');await visible(page,'家族全体の収支');await visible(page,'¥214,700',true);
    await click(page,'年間');await visible(page,'2026年 家族全体の収支');await visible(page,'比較可能 1 / 12 ヶ月');await visible(page,'¥214,700',true);
