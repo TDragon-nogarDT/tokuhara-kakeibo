@@ -36,7 +36,7 @@ function setup({db=server(),store=storage(),uid='A',confirm=true,locks=lockManag
  const base={current:{month,raw:db.raw}},busy={current:false},seq={current:1};
  const deps={
   ...mod,tkValidateJointMonthChange:integrity.validateJointMonthChange,tkCreateVersionedMonth:integrity.createVersionedMonth,
-  C:month,D:visible,R:{},$:false,t:{email:'test@example.invalid'},tkMonthLoaded:base,tkMonthBusy:busy,tkLoadSeq:seq,
+  C:month,D:visible,R:{},$:false,tkSelectedMonth:{current:month},tkAssertMonthOpen:async()=>{},t:{email:'test@example.invalid'},tkMonthLoaded:base,tkMonthBusy:busy,tkLoadSeq:seq,
   tkRequireReadSession(expected){guardCalls++;if(!active||active!==uid||(expected!==undefined&&expected!==active))throw Error('auth switched');return active},
   navigator:{onLine:true,locks},getAuthTok:async()=>'synthetic',getAppCheckTok:async()=>'synthetic',
   Yue:{databaseURL:'https://synthetic.invalid'},S0:m=>m,pr:m=>m,
