@@ -26,6 +26,7 @@ const harness=`
 import {readMonthCasState,putMonthCasState,monthSaveMarkers,finishMonthSave,acknowledgeMonthSaveMarkers,saveVerifiedMonthCasState,MONTH_SAVE_UNKNOWN} from "/month-cas.mjs";
 import {validateJointMonthChange as tkValidateJointMonthChange,createVersionedMonth as tkCreateVersionedMonth} from "/month-integrity.mjs";
 const C="2026-12",R={},$=false,t={email:"test@example.invalid"};
+const tkSelectedMonth={current:C},tkAssertMonthOpen=async()=>{};
 const tkMonthBusy={current:false},tkLoadSeq={current:1},tkMonthLoaded={current:null};
 const tkRequireReadSession=expected=>{if(expected!==undefined&&expected!=="browser-test")throw Error("auth");return "browser-test"};
 const getAuthTok=async()=>"synthetic",getAppCheckTok=async()=>"synthetic",Yue={databaseURL:location.origin+"/api"},S0=m=>m,pr=m=>m;
