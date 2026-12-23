@@ -2,7 +2,7 @@
 // A caller must cancel on every scope/form/auth change; see README.
 const KINDS=['salary','bonus','withholding'];
 const MAX=10*1024*1024;
-const monthly=['gross','net','incomeTax','residentTax','socialInsurance','deductionTotal','nonTaxablePay','taxablePay'];
+const monthly=['gross','net','incomeTax','residentTax','socialInsurance','otherDeductions','adjustments','deductionTotal','nonTaxablePay','taxablePay'];
 const annual=['payment','employmentIncome','incomeDeductions','withholdingTax','socialInsuranceTotal','basicDeduction','spouseDeduction','lifeInsuranceDeduction','earthquakeInsuranceDeduction','housingLoanTaxCredit'];
 const reasons=['file-size-or-type','pdf-unreadable','sandbox-unavailable','timeout','restricted','one-page-only','no-text','layout-or-limit','kind-unknown-or-mismatch'];
 const manual=reason=>({status:'manual',reason});
@@ -19,7 +19,7 @@ export function validateCandidate(result,kind){
   if(!KINDS.includes(kind)||!exactKeys(result,['status','kind','fields','year','payMonth'])||result.status!=='review'||result.kind!==kind)throw Error('shape');
   const keys=kind==='withholding'?annual:monthly;
   if(!exactKeys(result.fields,keys))throw Error('fields');
-  const fields=Object.fromEntries(keys.map(k=>[k,validatedField(result.fields[k],x=>Number.isSafeInteger(x)&&x<=1e9&&x>=(['incomeTax','residentTax','deductionTotal'].includes(k)?-1e9:0))]));
+  const fields=Object.fromEntries(keys.map(k=>[k,validatedField(result.fields[k],x=>Number.isSafeInteger(x)&&x<=1e9&&x>=(['incomeTax','residentTax','deductionTotal','adjustments'].includes(k)?-1e9:0))]));
   if(kind==='withholding'&&result.payMonth!==null||kind!=='withholding'&&result.year!==null)throw Error('shape');
   return {status:'review',kind,fields,year:kind==='withholding'?validatedField(result.year,x=>Number.isInteger(x)&&x>=1900&&x<=9998):null,
    payMonth:kind!=='withholding'?validatedField(result.payMonth,x=>typeof x==='string'&&/^(?:19\d\d|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(x)&&x.slice(0,4)!=='9999'):null};

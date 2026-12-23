@@ -80,7 +80,7 @@ export function formSlip(draft,{id,now,verifiedAt=now}){
 export async function annualFingerprints(payroll,record,subtle=globalThis.crypto?.subtle){
  check(payroll&&record&&subtle,'照合対象がありません');
  const hash=async value=>Array.from(new Uint8Array(await subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))).map(x=>x.toString(16).padStart(2,'0')).join('');
- const source=payroll.rows.map(r=>[r.kind,r.payMonth,r.status,r.gross,r.net]);
+ const source=payroll.rows.map(r=>[r.kind,r.payMonth,r.status,r.gross,r.net,...(r.payrollDetail?[r.payrollDetail.state,r.payrollDetail.record]:[])]);
  const slips=record.slips.map(s=>[s.id,s.overlap,s.includedBy,...amounts.map(k=>s[k])]).sort((a,b)=>a[0].localeCompare(b[0]));
  return {sourceDigest:await hash([record.year,record.person,source]),slipDigest:await hash([record.year,record.person,record.coverage,record.noEmploymentIncomeConfirmed,slips])};
 }

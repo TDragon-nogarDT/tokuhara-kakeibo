@@ -18,6 +18,7 @@ run('ci/check-app.mjs',[root]);
 run('ci/payroll-import/check-core.mjs');
 run('ci/payroll-import/check-isolated-client.mjs');
 run('ci/payroll-import/check-monthly-editor.mjs');
+run('ci/payroll-import/check-payroll-details.mjs');
 run('ci/payroll-import/check-annual-core.mjs');
 run('ci/payroll-import/check-annual-trend.mjs');
 run('ci/payroll-import/check-annual-backup.mjs',[root]);

@@ -15,6 +15,8 @@ const regularFields = {
  incomeTax: ['所得税','源泉所得税'],
  residentTax: ['住民税'],
  socialInsurance: ['社会保険料合計','社会保険料等合計'],
+ otherDeductions: ['その他控除合計','その他控除額合計'],
+ adjustments: ['調整額'],
  deductionTotal: ['控除合計','控除額合計','総控除額'],
  nonTaxablePay: ['非課税支給額','非課税支給合計'],
  taxablePay: ['課税支給額','課税支給合計']
@@ -156,7 +158,7 @@ export function parsePayrollCandidates(pages,expectedKind) {
  const spec=expectedKind==='withholding'?annualFields:regularFields;
  const fields=Object.fromEntries(Object.entries(spec).map(([key,aliases])=>{
   const candidates=labelValues(rows,aliases);
-  return [key,unique(candidates,s=>money(s,['incomeTax','residentTax','deductionTotal'].includes(key)))];
+  return [key,unique(candidates,s=>money(s,['incomeTax','residentTax','deductionTotal','adjustments'].includes(key)))];
  }));
  const year=expectedKind==='withholding'?unique([...years,...labelValues(rows,['対象年','年分'])],s=>bareYear(s)||bareYear(s+'年分')):null;
  const month=expectedKind==='withholding'?null:unique(labelValues(rows,['支給日','支給年月','支給月']),parsePayMonth);

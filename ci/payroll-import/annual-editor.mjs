@@ -1,3 +1,5 @@
+import {summarizeDetails,detailLabels,detailKeys} from "./payroll-details.mjs";
+import {payrollFormStyles,pdfPrivacy,registerPayrollDraftGuard} from "./payroll-form-ui.mjs";
 import {createAnnualTrendPanel} from "./annual-trend.mjs";
 import {createIsolatedReader} from './isolated-client.mjs';
 import {people,amounts,formSlip,updateAnnual,summarizePayroll,compareAnnual,householdAnnual,annualPayment,makeReconciliation,reconciliationStatus,blankReconciliation} from './annual-core.mjs';
@@ -36,6 +38,7 @@ export function createAnnualTaxPanel(React,{jsx,jsxs},store,readerFactory=create
    const listener=e=>{e.preventDefault();e.returnValue='';};
    window.addEventListener('beforeunload',listener);return()=>window.removeEventListener('beforeunload',listener);
   },[!!draft,!!recon]);
+  React.useLayoutEffect(()=>registerPayrollDraftGuard(()=>!busy.current&&(!(draft||recon)||window.confirm("未保存の入力を破棄しますか？"))),[!!draft,!!recon]);
   const locked=saving||loading||uncertain;
   const slot=person==='all'?null:loaded?.annual?.[person]?.value;
   const record=slot?.record;
@@ -74,10 +77,8 @@ export function createAnnualTaxPanel(React,{jsx,jsxs},store,readerFactory=create
    }catch{if(current()){setUncertain(true);setNotice('保存結果を確認できませんでした。再送せず「更新」で登録内容を確認してください。');}}
    finally{busy.current=false;if(current())setSaving(false);}
   };
-  const btn={minHeight:44,padding:'9px 13px',borderRadius:10,border:'1px solid '+h.glassBorder,background:h.inputBg,color:h.t1,fontSize:14,fontWeight:650,cursor:'pointer'};
-  const action=(title,fn,disabled=false,primary=false)=>jsx('button',{type:'button',disabled,onClick:fn,style:{...btn,...(primary?{background:h.accent||'#6330bf',color:'white',border:0}:{}),opacity:disabled?.55:1},children:title});
-  const box={border:'1px solid '+h.glassBorder,borderRadius:14,background:h.inputBg,padding:12,display:'grid',gap:9,minWidth:0};
-  const input={boxSizing:'border-box',width:'100%',padding:10,minHeight:44,fontSize:16,color:h.t1,background:h.inputBg,border:'1px solid '+h.glassBorder,borderRadius:9};
+  const {button:btn,primary:primaryBtn,control:input,section:box}=payrollFormStyles(h,h.accent);
+  const action=(title,fn,disabled=false,primary=false)=>jsx('button',{type:'button',disabled,onClick:fn,style:{...(primary?primaryBtn:btn),opacity:disabled?.55:1},children:title});
   const line=(label,value)=>jsxs('div',{style:{display:'flex',alignItems:'baseline',justifyContent:'space-between',gap:8,flexWrap:'wrap'},children:[jsx('span',{style:{color:h.t2},children:label}),jsx('strong',{style:{textAlign:'right',overflowWrap:'anywhere'},children:value})]});
   const paragraph=s=>jsx('p',{style:{margin:0,lineHeight:1.6,color:h.t2},children:s});
   const section=(title,children)=>jsxs('section',{'aria-label':title,style:box,children:[jsx('strong',{style:{fontSize:16},children:title}),...children]});
@@ -109,6 +110,7 @@ export function createAnnualTaxPanel(React,{jsx,jsxs},store,readerFactory=create
    if(data&&current()&&identity.record===record&&identity.year===year&&identity.person===person&&identity.uid===uid)await save({type:'reconcile',reconciliation:data});
   };
   const house=householdAnnual(people.map(p=>loaded?.annual?.[p]?.value?.record));
+  const details=summarizeDetails((loaded?.payroll?.value?.people??[]).filter(p=>person==='all'||p.person===person).flatMap(p=>p.rows));
   const nets=people.map(p=>payroll(p)?.net).filter(v=>v!=null);
   return jsxs('section',{'aria-label':'年収・税金',style:{display:'grid',gap:12,color:h.t1,fontSize:14,overflowWrap:'anywhere'},children:[
    jsx('h2',{style:{margin:0,fontSize:20},children:'年収・税金'}),
@@ -138,8 +140,8 @@ export function createAnnualTaxPanel(React,{jsx,jsxs},store,readerFactory=create
      ]),
      draft&&section('源泉徴収票の入力',[
       jsx('strong',{children:year+'年分｜'+names[person]}),
-      paragraph('PDFは端末内で読み取り、原本・氏名・住所等は送信も保存もしません。空欄と0円は区別します。'),
-      action('PDFから読み取る',()=>fileInput.current?.click(),locked,true),
+      paragraph(pdfPrivacy+' 氏名・住所等は登録しません。空欄と0円は区別します。'),
+      action('源泉徴収票PDFから読み取る',()=>fileInput.current?.click(),locked,true),
       jsx('input',{ref:fileInput,type:'file',accept:'application/pdf,.pdf','aria-label':'源泉徴収票PDFファイル',style:{display:'none'},disabled:locked,onChange:read}),
       pending?.status==='reading'&&jsxs('div',{role:'status',children:['読み取り中…',action('読み取りを取消',clearReview)]}),
       pending?.status==='review'&&section('PDF読み取り候補',[
@@ -170,7 +172,7 @@ export function createAnnualTaxPanel(React,{jsx,jsxs},store,readerFactory=create
        paragraph('明細の額面に含む非課税分などは控除、明細の額面にない課税支給などは加算します。該当なしを確認したら0円を入力してください。'),
        ...[['excludedFromTaxable','票の給与収入に含まれない額面（控除）'],['notInPayrollGross','明細額面に含まれない課税支給額（加算）']].map(([k,l])=>jsxs('label',{style:{display:'grid',gap:4},children:[l,jsx('input',{style:input,inputMode:'numeric',value:recon[k],disabled:locked,onChange:e=>{setRecon(o=>({...o,[k]:e.target.value}));setReconConfirmed(false);}})]},k)),
        check('その年の給与・賞与の入力範囲と原本に基づく差額の内訳を確認しました。',reconConfirmed,setReconConfirmed,locked),
-       action('照合内容を保存',saveReconciliation,locked||!reconConfirmed,true),action('照合を取消',()=>{setRecon(null);setReconConfirmed(false);},saving)
+       action('照合内容を保存',saveReconciliation,locked||!reconConfirmed,true),action('照合を取消',()=>{if(window.confirm('未保存の入力を破棄しますか？')){setRecon(null);setReconConfirmed(false);}},saving)
       ])
      ]),
      section('税金・控除（票の記載額）',[
@@ -179,6 +181,11 @@ export function createAnnualTaxPanel(React,{jsx,jsxs},store,readerFactory=create
       ...record.slips.map(s=>jsx('details',{children:jsxs(React.Fragment,{children:[jsx('summary',{children:s.payerLabel+'の記載額'}),...amounts.slice(1).map(k=>line(labels[k],yen(s[k])))]})},s.id))
      ])
     ]}),
+    (details.recorded>0||details.excluded>0)&&section('税金・控除（給与・賞与明細）',[
+     paragraph('記録時の基本額と一致する内訳 '+details.recorded+'件 ／ 金額入力のある支給記録 '+details.eligible+'件。再確認・形式不正で除外 '+details.excluded+'件。'),
+     ...detailKeys.map(k=>line(detailLabels[k],yen(details.amounts[k].value)+'（'+details.amounts[k].count+'/'+details.eligible+'件）')),
+     paragraph('記録済みの支給分のみの合計です。源泉徴収票とは合算せず、家計の支出にも加えません。基本額との一致は過去の変更履歴を証明しません。')
+    ]),
     jsx(AnnualTrend,{year,person,uid,currentMonth,sessionCurrent,selected:loaded,theme:h},year+':'+uid+':'+currentMonth+':'+refresh),
     legacyPanel&&jsx('details',{children:jsxs(React.Fragment,{children:[jsx('summary',{children:'従来の年収・月別明細集計'}),legacyPanel(year)]})})
    ]})

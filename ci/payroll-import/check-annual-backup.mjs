@@ -4,12 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {integrateBackupIntegrity,integrateBackupTransport} from './integrate-annual-backup.mjs';
+import {createDetail,detailDraft} from './payroll-details.mjs';
 import {emptyAnnual,updateAnnual,formSlip,amounts,annualKey} from './annual-core.mjs';
 const root=path.resolve(process.argv[2]??'.'),here=path.dirname(fileURLToPath(import.meta.url)),temp=fs.mkdtempSync(path.join(os.tmpdir(),'annual-backup-'));
 const read=name=>fs.readFileSync(path.join(root,name),'utf8'),mod=async name=>import(pathToFileURL(path.join(temp,name)).href);
 try{
  fs.mkdirSync(path.join(temp,'payroll-import'));
- for(const name of ['annual-core.mjs','annual-backup.mjs'])fs.copyFileSync(path.join(here,name),path.join(temp,'payroll-import',name));
+ for(const name of ['annual-core.mjs','annual-backup.mjs','payroll-details.mjs','core.mjs'])fs.copyFileSync(path.join(here,name),path.join(temp,'payroll-import',name));
  fs.writeFileSync(path.join(temp,'backup-integrity.mjs'),integrateBackupIntegrity(read('backup-integrity.mjs')));
  fs.writeFileSync(path.join(temp,'backup-transport.mjs'),integrateBackupTransport(read('backup-transport.mjs')));
  fs.copyFileSync(path.join(root,'onesync-crypto.mjs'),path.join(temp,'onesync-crypto.mjs'));
@@ -57,5 +58,19 @@ try{
  const before=live[k];await restore(old,fresh.token);assert.equal(writes,1);assert.equal(live[k],json(a));assert.equal(pre[k],before);assert.equal(live['tokuhara-other-extension-v1'],json({test:true}));assert.equal(live._diagnostic_ping_v1,'probe');assert.equal(cleared,1);
  live={...base};assert.equal((await prepareRestoreBackup(snapshot(base),deps)).annualReview.summary.records,0);
  await restore(snapshot(base),(await prepareRestoreBackup(snapshot(base),deps)).annualReview.token);assert.equal(writes,1);
+ const pk='personal_2026-12_tocchan',basic={income:100000,grossIncome:120000,expenses:[]};
+ const detail=createDetail({...detailDraft(null),incomeTax: '0',socialInsurance:'20000'},'salary','2026-12',basic,now);
+ const extended={...basic,payrollDetailsV1:{salary:detail,bonus:null}};
+ live={...base,[pk]:json(extended)};
+ const detailBackup=await exportBackupSnapshot({},deps),detailSealed=await sealLocalBackup(detailBackup,key,{scope});
+ assert.deepEqual(await unsealLocalBackup(detailSealed.bytes,key,{expectedScope:scope}),detailBackup);
+ assert.throws(()=>tkValidateBackupData({...base,[pk]:json({...extended,payrollDetailsV1:{salary:{...detail,sourcePdf:'no'},bonus:null}})}));
+ await assert.rejects(()=>prepareRestoreBackup(snapshot(base),deps),/控除内訳/);
+ const preserved=(await prepareRestoreBackup(detailBackup,deps)).annualReview;
+ assert.equal(preserved.summary.detailRecords,1);assert.equal(preserved.summary.detailChanged,0);
+ live[pk]=json({...extended,income:100001});
+ await assert.rejects(()=>restore(detailBackup,preserved.token),/復元テスト/);
+ assert.equal(writes,1);
+ console.log('PASS: detail backup encrypted roundtrip, missing detail refusal, invalid schema, changed baseline and preview guard');
  console.log('PASS: annual JSON/encrypted backup, old-reader compatibility, strict schema, missing-key guard, restore preview identity, changed snapshot, CAS, and readback');
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
