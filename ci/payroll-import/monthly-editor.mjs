@@ -1,0 +1,129 @@
+// Review-first editor. Never persists files, source text, names or PDF candidates.
+// The root supplies the existing verified household writer and live auth check.
+import {createIsolatedReader} from './isolated-client.mjs';
+import {targetPayrollSheet,proposeMonthlyValues} from './core.mjs';
+
+export const monthlyKeys=['grossIncome','income','grossBonus','bonus'];
+const validAmount=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
+const validMonth=s=>typeof s==='string'&&/^(?:19\d\d|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(s)&&s.slice(0,4)!=='9999';
+const own=(o,k)=>Object.hasOwn(o??{},k);
+export function incomeSignature(record){
+ return JSON.stringify(monthlyKeys.map(k=>own(record,k)?[true,record[k]]:[false]));
+}
+export function incomeDraft(record){
+ return Object.fromEntries(monthlyKeys.map(k=>[k,own(record,k)&&record[k]!=null?String(record[k]):'']));
+}
+export function incomePatch(record,draft){
+ const out={};
+ for(const k of monthlyKeys){
+  const str=draft[k];
+  if(typeof str!=='string')throw Error('amount');
+  // An empty field means unchanged; an explicit zero is an intentional value.
+  if(str===''||str===incomeDraft(record)[k])continue;
+  if(!/^\d{1,10}$/.test(str)||!validAmount(Number(str)))throw Error('amount');
+  out[k]=Number(str);
+ }
+ return out;
+}
+export function reviewedIncomeRecord(record,patch,guard,{month,person,uid}){
+ if(!guard||!uid||guard.month!==month||guard.person!==person||guard.uid!==uid||
+    !['tocchan','sae'].includes(person)||guard.baseline!==incomeSignature(record))throw Error('scope');
+ if(!patch||typeof patch!=='object'||Array.isArray(patch)||Object.keys(patch).length===0||Object.keys(patch).some(k=>!monthlyKeys.includes(k)||!validAmount(patch[k])))throw Error('patch');
+ return {...record,...patch};
+}
+const groups=[{kind:'salary',title:'給与',keys:['grossIncome','income']},{kind:'bonus',title:'賞与',keys:['grossBonus','bonus']}];
+const labels={grossIncome:'給与・額面（任意）',income:'給与・手取り',grossBonus:'賞与・額面（任意）',bonus:'賞与・手取り'};
+const format=v=>v==null||v===''?'未入力':Number(v).toLocaleString('ja-JP')+'円';
+function monthShift(month,offset){
+ const [y,m]=month.split('-').map(Number),n=(y*12+m-1)+offset;
+ return Math.floor(n/12)+'-'+String(n%12+1).padStart(2,'0');
+}
+export function createMonthlyIncomeEditor(React,{jsx,jsxs},readerFactory=createIsolatedReader){
+ return function MonthlyIncomeEditor({record,month,person,uid,sessionCurrent,onSave,onClose,theme:h,accent}){
+  const [initial]=React.useState(()=>incomeDraft(record));
+  const [baseline]=React.useState(()=>incomeSignature(record));
+  const [scope]=React.useState(()=>({month,person,uid,baseline}));
+  const [draft,setDraft]=React.useState(initial);
+  const [pending,setPending]=React.useState(null);
+  const [payMonth,setPayMonth]=React.useState('');
+  const [confirmed,setConfirmed]=React.useState(false);
+  const [notice,setNotice]=React.useState('');
+  const [saving,setSaving]=React.useState(false),[saveUncertain,setSaveUncertain]=React.useState(false);
+  const fileInputs=React.useRef({}),reader=React.useRef(null),seq=React.useRef(0),mounted=React.useRef(false),busy=React.useRef(false);
+  const stale=baseline!==incomeSignature(record)||scope.month!==month||scope.person!==person||scope.uid!==uid||!uid;
+  const usable=()=>mounted.current&&!stale&&sessionCurrent(uid);
+  const cancelRead=()=>{seq.current++;reader.current?.cancel();reader.current=null;};
+  const clearReview=()=>{cancelRead();setPending(null);setPayMonth('');setConfirmed(false);};
+  React.useLayoutEffect(()=>{mounted.current=true;return()=>{mounted.current=false;cancelRead();};},[]);
+  React.useLayoutEffect(()=>{if(stale){clearReview();setNotice('対象または登録金額が変わりました。閉じて開き直してください。');}},[stale]);
+  const choose=async(e,kind)=>{
+   const file=e.currentTarget.files?.[0];e.currentTarget.value='';
+   if(!file||busy.current||!usable())return;
+   clearReview();const id=seq.current;setNotice('');setPending({kind,status:'reading'});
+   try{
+    reader.current=readerFactory();
+    const result=await reader.current.read(file,kind);
+    if(id!==seq.current||!usable())return;
+    if(result.status!=='review'){setPending(null);setNotice('このPDFから確実な金額を読み取れませんでした。明細を確認して手入力してください。');return;}
+    if(!['gross','net'].some(k=>result.fields[k].state==='candidate')){setPending(null);setNotice('額面・手取りの候補がありません。手入力してください。');return;}
+    setPayMonth(result.payMonth.state==='candidate'?result.payMonth.value:'');
+    setPending({kind,status:'review',detectedMonth:result.payMonth.state==='candidate',fields:{gross:result.fields.gross,net:result.fields.net}});
+   }catch{if(id===seq.current&&usable()){setPending(null);setNotice('PDFの読み取りに失敗しました。手入力できます。');}}
+  };
+  let target=null,proposal=null;
+  if(pending?.status==='review'&&validMonth(payMonth)){
+   try{target=targetPayrollSheet(pending.kind,payMonth);if(target===month)proposal=proposeMonthlyValues(pending.kind,payMonth,month,{},Object.fromEntries(['gross','net'].map(k=>[k,pending.fields[k].state==='candidate'?pending.fields[k].value:null]))).changes;}catch{}
+  }
+  const apply=()=>{
+   if(!usable()||busy.current||!confirmed||!proposal)return;
+   setDraft(old=>({...old,...Object.fromEntries(Object.entries(proposal).map(([k,v])=>[k,String(v)]))}));
+   clearReview();setNotice('候補を入力欄に反映しました。金額をご確認のうえ保存してください。');
+  };
+  let patch=null,invalid=false;
+  try{patch=incomePatch(record,draft);}catch{invalid=true;}
+  const merged={...incomeDraft(record),...Object.fromEntries(Object.entries(patch??{}).map(([k,v])=>[k,String(v)]))};
+  // Do not silently treat blank as zero; if both recorded, require coherent pairs.
+  const inconsistent=groups.some(({keys:[gross,net]})=>merged[gross]!==''&&merged[net]!==''&&Number(merged[gross])>0&&Number(merged[net])>Number(merged[gross])&&(own(patch,gross)||own(patch,net)));
+  const save=async()=>{
+   if(!usable()||busy.current||saveUncertain||pending||invalid||inconsistent||!Object.keys(patch??{}).length)return;
+   busy.current=true;setSaving(true);setNotice('');
+   try{const ok=await onSave(person,patch,scope);if(!mounted.current)return;if(ok===true){onClose();return;}setSaveUncertain(true);setNotice('保存結果を確認できませんでした。再送せず、画面を再読み込みして登録内容を確認してください。');}
+   catch{if(mounted.current){setSaveUncertain(true);setNotice('保存結果を確認できませんでした。再送せず、画面を再読み込みして登録内容を確認してください。');}}
+   finally{busy.current=false;if(mounted.current)setSaving(false);}
+  };
+  const button={padding:'10px 12px',minHeight:44,border:'1px solid '+h.glassBorder,borderRadius:10,background:h.inputBg,color:h.t1,fontWeight:700,cursor:'pointer',fontSize:13};
+  const primary={...button,background:accent,color:'white',border:0};
+  const control={width:'100%',boxSizing:'border-box',minHeight:44,padding:9,border:'1px solid '+h.glassBorder,borderRadius:10,color:h.t1,background:h.inputBg,fontSize:16};
+  const disabled=stale||saving||saveUncertain;
+  const action=(title,fn,opts={})=>jsx('button',{type:'button',onClick:fn,disabled:opts.disabled,style:{...(opts.primary?primary:button),opacity:opts.disabled?.55:1,...opts.style},children:title});
+  const section={border:'1px solid '+h.glassBorder,borderRadius:12,padding:12,display:'grid',gap:9};
+  return jsxs('section',{'aria-label':'収入入力',style:{marginTop:12,display:'grid',gap:10,color:h.t1,fontSize:13},children:[
+   jsx('strong',{children:(person==='tocchan'?'とっくん':'さえさん')+'｜'+month+' に使う収入'}),
+   jsx('p',{style:{margin:0,color:h.t2,lineHeight:1.6},children:'PDFは端末内で読み取ります。原本は送信・保存しません。空欄は変更せず、0円は「0」と入力してください。'}),
+   ...groups.map(({kind,title,keys})=>jsxs('section',{style:section,children:[
+    jsxs('div',{style:{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,flexWrap:'wrap'},children:[
+     jsx('strong',{children:title+'｜'+monthShift(month,kind==='salary'?-1:0)+' 支給分'}),
+     action(title+'PDFを選択',()=>{if(usable())fileInputs.current[kind]?.click();},{disabled}),jsx('input',{type:'file',accept:'application/pdf,.pdf','aria-label':title+'PDFファイル',disabled,ref:node=>{fileInputs.current[kind]=node;},onChange:e=>choose(e,kind),style:{display:'none'}})
+    ]}),
+    jsx('div',{style:{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:8},children:keys.map(k=>jsxs('label',{style:{display:'grid',gap:4,minWidth:0,color:h.t2,fontSize:12},children:[labels[k],jsx('input',{type:'text',inputMode:'numeric',value:draft[k],disabled,'aria-label':labels[k],placeholder:'未入力',onChange:e=>{clearReview();setNotice('');setDraft(old=>({...old,[k]:e.target.value}));},style:control})]},k))})
+   ]},kind)),
+   pending?.status==='reading'&&jsxs('div',{role:'status',style:section,children:['PDFを読み取っています…',action('読み取りを取消',()=>{clearReview();setNotice('読み取りを取り消しました。');})]}),
+   pending?.status==='review'&&jsxs('section',{'aria-label':'PDF読み取り候補',style:section,children:[
+    jsx('strong',{children:(pending.kind==='salary'?'給与':'賞与')+' PDFの確認'}),
+    jsxs('label',{style:{display:'grid',gap:4},children:['支給月（明細の原本を確認）',jsx('input',{type:'month',value:payMonth,'aria-label':'PDFの支給月',disabled,readOnly:pending.detectedMonth,onChange:e=>{if(!pending.detectedMonth){setPayMonth(e.target.value);setConfirmed(false);}},style:control})]}),
+    jsx('div',{children:target?'登録先：'+target+' シート':'支給月を指定してください。'}),
+    target&&target!==month&&jsx('div',{role:'alert',style:{color:h.warning},children:'現在の表示月とは異なります。'+target+' のシートへ切り替え、PDFを選び直してください。'}),
+    ...['gross','net'].map((key,i)=>{const k=groups.find(g=>g.kind===pending.kind).keys[i],f=pending.fields[key];return jsxs('div',{style:{padding:8,background:h.inputBg,borderRadius:8,lineHeight:1.5,overflowWrap:'anywhere'},children:[jsx('strong',{children:i===0?'額面':'手取り'}),jsx('div',{children:'登録済み：'+format(initial[k])}),jsx('div',{children:'入力欄：'+format(draft[k])}),jsx('div',{children:f.state==='candidate'?'候補：'+format(f.value):'候補なし（入力欄を維持）'})]},key);}),
+    jsxs('label',{style:{display:'flex',gap:8,alignItems:'flex-start',lineHeight:1.5},children:[jsx('input',{type:'checkbox',checked:confirmed,disabled:disabled||!proposal,onChange:e=>setConfirmed(e.target.checked)}),'本人・支給月・種別・金額を原本で確認しました。この金額をその月の合計として登録します。複数支給がある場合は合算して手入力します。']}),
+    action('候補を入力欄に反映',apply,{primary:true,disabled:disabled||!proposal||!confirmed}),action('候補を破棄',()=>{clearReview();setNotice('候補を破棄しました。');})
+   ]}),
+   notice&&jsx('p',{role:'status',style:{margin:0,color:h.t2,lineHeight:1.5},children:notice}),
+   invalid&&jsx('p',{role:'alert',style:{margin:0,color:h.warning},children:'金額は0以上の整数（10億円以下）で入力してください。'}),
+   inconsistent&&jsx('p',{role:'alert',style:{margin:0,color:h.warning},children:'手取りが額面を超えています。明細と入力欄をご確認ください。'}),
+   jsxs('div',{style:{display:'flex',gap:8,justifyContent:'flex-end'},children:[
+    action(saving?'保存中…':'保存',save,{primary:true,disabled:disabled||!!pending||invalid||inconsistent||!Object.keys(patch??{}).length,style:{flex:1}}),
+    action('取消',()=>{clearReview();onClose();},{disabled:saving})
+   ]})
+  ]});
+ };
+}

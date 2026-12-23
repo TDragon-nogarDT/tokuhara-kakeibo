@@ -14,3 +14,5 @@ node build-isolated.mjs "$tmp/pdfjs-dist-6.5.438.tgz" "$tmp/esbuild-linux-x64-0.
 cmp "$tmp/sandbox.html" "$tmp/rebuilt.html"
 node build-isolated.mjs "$tmp/pdfjs-dist-6.5.438.tgz" "$tmp/esbuild-linux-x64-0.28.2.tgz" "$tmp/probe.html" --security-probe
 node check-isolated-browser.mjs "$tmp/sandbox.html" "$driver" "$chrome" "$tmp/probe.html"
+
+node check-monthly-ui.mjs ../.. "$tmp/sandbox.html" "$driver" "$chrome"

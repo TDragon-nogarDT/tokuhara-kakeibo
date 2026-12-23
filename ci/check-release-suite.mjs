@@ -17,6 +17,7 @@ run('security/check-supply-chain.mjs',[html]);
 run('ci/check-app.mjs',[root]);
 run('ci/payroll-import/check-core.mjs');
 run('ci/payroll-import/check-isolated-client.mjs');
+run('ci/payroll-import/check-monthly-editor.mjs');
 run('ci/check-module-graph.mjs',[root,...(mode==='staging'?['--exact']:[])],['--experimental-vm-modules']);
 for(const name of ['finance','unified-report','asset-analysis','synthetic-acceptance','backup-integrity','personal-recurring','local-cache','cloud-read','cloud-save','month-cas','month-close','month-save-outcome','realtime-sync','source-layout','ai-integrity'])run('ci/check-'+name+'.mjs',[root]);
 for(const name of ['income','auth','rest-auth','auth-session','backup','source-boundaries'])run('ci/check-'+name+'.mjs',[html]);

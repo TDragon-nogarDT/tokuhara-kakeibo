@@ -99,8 +99,8 @@ jobs:
       - name: Install pinned isolated browser driver
         run: npm install --prefix "$RUNNER_TEMP/release-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
 
-      - name: Test isolated payroll PDF reader (synthetic files, no credentials)
-        timeout-minutes: 5
+      - name: Test isolated payroll PDF reader and monthly editor (synthetic files, no credentials)
+        timeout-minutes: 8
         run: |
           set -euo pipefail
           CHROME="$(command -v google-chrome || command -v chromium)"
