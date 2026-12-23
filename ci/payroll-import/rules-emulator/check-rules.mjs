@@ -6,6 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {integrateEpochLeaves} from '../integrate-epoch-leaves.mjs';
+import {integrateEpochRoots,integrateEpochNativeBackup} from '../integrate-epoch-roots.mjs';
+import {integrateBackupTransport,integrateBackupIntegrity} from '../integrate-annual-backup.mjs';
+import {createDetail,detailDraft} from '../payroll-details.mjs';
+import {monthlyDetailStatus} from '../monthly-detail-ledger.mjs';
 import {WRITE_EPOCH as k, epochRulePredicate, prepareEpochWrite} from '../write-epoch-prototype.mjs';
 const project = 'demo-tk-write-boundary';
 const db = 'http://127.0.0.1:19000';
@@ -177,5 +181,79 @@ try{
  await assert.rejects(readState(other),/未初期化/);
  assert.equal(patches,beforePatch);checks++;console.log('PASS missing generation fails closed with no fallback');
  await ok('restore synthetic fixture only',admin(data,current.value));
+ // Root paths: use the actual release transform (annual-aware validation),
+ // then the guard, with the same real demo Firebase REST engine.
+ const annualBase=new URL('../',import.meta.url);
+ const resolvePayrollImports=(src)=>src.replace(/from ["'](?:\.\/payroll-import\/|\.\/)(annual-backup|payroll-details|monthly-detail-ledger)\.mjs["']/g,(_,name)=>'from '+JSON.stringify(new URL(name+'.mjs',annualBase).href));
+ const modules=integrateEpochRoots(
+  await fs.readFile(new URL('../monthly-detail-transport.mjs',import.meta.url),'utf8'),
+  integrateBackupTransport(await fs.readFile(path.join(base,'backup-transport.mjs'),'utf8')),
+  {modulePath:new URL('../write-epoch-prototype.mjs',import.meta.url).href});
+ await Promise.all(Object.entries(modules).map(([n,src])=>fs.writeFile(path.join(dir,n+'.mjs'),resolvePayrollImports(src))));
+ await fs.writeFile(path.join(dir,'integrity.mjs'),resolvePayrollImports(integrateBackupIntegrity(await fs.readFile(path.join(base,'backup-integrity.mjs'),'utf8'))));
+ await fs.writeFile(path.join(dir,'native.mjs'),integrateEpochNativeBackup(await fs.readFile(path.join(base,'ci/backup-generation.mjs'),'utf8')));
+ const {nativeHousehold}=await import(pathToFileURL(path.join(dir,'native.mjs')));
+ const {tkValidateBackupData:validate,tkRestoreDeepEqual:equal}=await import(pathToFileURL(path.join(dir,'integrity.mjs')));
+ const {loadMonthlyDetailGuard,saveMonthlyDetail}=await import(pathToFileURL(path.join(dir,'monthly.mjs')));
+ const {exportBackupSnapshot,prepareRestoreBackup,restoreBackupAtomically}=await import(pathToFileURL(path.join(dir,'backup.mjs')));
+ const p='personal_2026-12_tocchan',mk='tokuhara-month-2026-12-v2',lock='tokuhara-locked-v1';
+ const basic={income:100000,grossIncome:120000,expenses:[]};
+ const fixture2={[k]:20,[master]:JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}),[mk]:'{"variableExpenses":[]}',[lock]:'[]',[p]:JSON.stringify(basic),_diagnostic_ping_v1:'live-probe'};
+ await ok('seed valid synthetic root for integration',admin(data,fixture2));
+ let rootPuts=0,race=false,lost=false;
+ const rootRequest=async(url,opts)=>{
+  if(opts.method==='PUT'){
+   rootPuts++;assert(opts.headers['if-match']);
+   if(race){race=false;const now=(await read(data)).value;await ok('concurrent synthetic month lock',write(data,{[k]:now[k]+1,[lock]:'["2026-12"]'},user.idToken,'PATCH'));}
+   const res=await actualRequest(url,opts);if(lost){lost=false;throw Error('lost acknowledgement');}return res;
+  }
+  return actualRequest(url,opts);
+ };
+ const rootUrl=t=>db+'/'+data+'.json?ns='+project+'-default-rtdb&auth='+encodeURIComponent(t);
+ const rootDeps={...deps,rootUrl,request:rootRequest,tkValidateBackupData:validate};
+ const detailsDeps={...rootDeps,allowed:()=>true,requireSession:requireSession,validateRoot:validate,deepEqual:equal,beforePut(){}};
+ const scope={month:'2026-12',person:'tocchan',uid:user.localId};
+ const getGuard=()=>loadMonthlyDetailGuard(scope,detailsDeps);
+ const detail=createDetail({...detailDraft(null),incomeTax:'5000'},'salary',scope.month,basic,'2026-12-23T03:00:00.000Z');
+ const next={...basic,payrollDetailsV1:{salary:detail,bonus:null}};
+ let guard=await getGuard();
+ const saved=await saveMonthlyDetail({...scope,...guard,next},detailsDeps);
+ assert.equal(saved.fbOk,true);
+ let live=(await read(data)).value;
+ assert.equal(live[k],21);assert.equal(live[mk],fixture2[mk]);
+ assert.equal((await monthlyDetailStatus(live,scope.month,scope.person)).states.salary,'recorded');
+ checks++;console.log('PASS guarded monthly detail and history atomic root readback');
+ const snapshot=await exportBackupSnapshot({},rootDeps);
+ assert(!Object.hasOwn(snapshot,k));assert(!Object.hasOwn(snapshot,'_diagnostic_ping_v1'));
+ const native=nativeHousehold(Buffer.from(JSON.stringify({households:{tokuhara_family_v1:{data:live}}})),{capturedAt:'2026-12-24T06:00:00.000Z',validate});
+ assert(!Object.hasOwn(native,k));assert(!Object.hasOwn(native,'_diagnostic_ping_v1'));
+ checks++;console.log('PASS browser and native backup exclude operation metadata');
+ let pre=null,clears=0;
+ const incoming={...snapshot,[mk]:'{"variableExpenses":[{"fixture":true}]}',[k]:9999,_diagnostic_ping_v1:'tamper'};
+ const plan=await prepareRestoreBackup(incoming,rootDeps);
+ const restoreDeps={...rootDeps,tkPrepareRestoreBackup:b=>prepareRestoreBackup(b,{...rootDeps,expectedAnnualPreview:plan.annualReview.token}),tkRestoreDeepEqual:equal,writePreRestoreBackup:s=>{pre=JSON.parse(s);},tkCloudBaselines:new Map(),clearCache:()=>clears++};
+ await restoreBackupAtomically(incoming,restoreDeps);
+ live=(await read(data)).value;
+ assert.equal(live[k],22);assert.equal(live[mk],incoming[mk]);assert.equal(live._diagnostic_ping_v1,'live-probe');assert(!Object.hasOwn(pre,k));assert(!Object.hasOwn(pre,'_diagnostic_ping_v1'));assert.equal(clears,1);
+ checks++;console.log('PASS guarded restore ignores incoming generation, increments live generation, readback and pre-restore metadata exclusion');
+ const noChangePuts=rootPuts;await restoreBackupAtomically(incoming,restoreDeps);assert.equal(rootPuts,noChangePuts);checks++;console.log('PASS unchanged restore no generation increment');
+ guard=await getGuard();race=true;
+ const revised={...JSON.parse(live[p]),income:101000,payrollDetailsV1:{salary:null,bonus:null}};
+ await assert.rejects(saveMonthlyDetail({...scope,...guard,next:revised},detailsDeps),/別端末|確認できません/);
+ live=(await read(data)).value;assert.equal(live[k],23);assert.equal(live[p],saved.value);assert.equal(live[lock],'["2026-12"]');
+ await assert.rejects(saveMonthlyDetail({...scope,...guard,next:revised},detailsDeps),/締め済み/);
+ checks++;console.log('PASS concurrent close blocks guarded monthly detail and no retry');
+ const beforeRestore=await prepareRestoreBackup({...snapshot,[lock]:'[]'},rootDeps);
+ const beforeLost=rootPuts;lost=true;
+ await assert.rejects(restoreBackupAtomically({...snapshot,[lock]:'[]'},{...restoreDeps,tkPrepareRestoreBackup:b=>prepareRestoreBackup(b,{...rootDeps,expectedAnnualPreview:beforeRestore.annualReview.token})}),/中断/);
+ assert.equal(rootPuts,beforeLost+1);assert.equal((await read(data)).value[k],24);
+ checks++;console.log('PASS lost root acknowledgement never retries');
+ const missing={...(await read(data)).value};delete missing[k];await ok('remove synthetic root generation',admin(data,missing));
+ const beforeMissing=rootPuts;
+ await assert.rejects(getGuard(),/未初期化/);
+ await assert.rejects(prepareRestoreBackup(snapshot,rootDeps),/未初期化/);
+ assert.equal(rootPuts,beforeMissing);
+ checks++;console.log('PASS uninitialized guarded root prevents monthly and restore writes');
+
 }finally{await fs.rm(dir,{recursive:true,force:true});}
 console.log('PASS '+checks+' Firebase emulator checks (Auth + actual Realtime Database Rules/REST; synthetic data only).');

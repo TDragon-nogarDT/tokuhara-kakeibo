@@ -21,3 +21,14 @@ export function epochRulePredicate(){
 export function modelEpochRule({authorized,current,target}){
  return authorized===true&&isRoot(current)&&isRoot(target)&&validEpoch(current[WRITE_EPOCH])&&target[WRITE_EPOCH]===current[WRITE_EPOCH]+1&&typeof target['tokuhara-master-v2']==='string';
 }
+
+// Keep operational synchronization state separate from exported household data.
+export function requireWriteEpoch(root){
+ if(!isRoot(root)||!validEpoch(root[WRITE_EPOCH]))throw Error('書込世代が未初期化または不正です。更新を中止します');
+ return root[WRITE_EPOCH];
+}
+export function householdData(root){
+ if(!isRoot(root))throw Error('家計データ形式が不正です');
+ const {[WRITE_EPOCH]:epoch,_diagnostic_ping_v1:probe,...data}=root;
+ return data;
+}

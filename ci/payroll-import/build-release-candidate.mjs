@@ -10,7 +10,11 @@ import {adaptReleaseTests} from './adapt-release-tests.mjs';
 import {integrateMonthly} from './integrate-monthly.mjs';
 import {integrateAnnual} from './integrate-annual.mjs';
 import {integrateBackupHtml,integrateBackupIntegrity,integrateBackupTransport} from './integrate-annual-backup.mjs';
-const [basePath,outPath,tar,bundler,version]=process.argv.slice(2);
+import {integrateEpochLeaves} from './integrate-epoch-leaves.mjs';
+import {integrateEpochRoots,integrateEpochNativeBackup} from './integrate-epoch-roots.mjs';
+const [basePath,outPath,tar,bundler,version,mode,...extra]=process.argv.slice(2);
+assert(!extra.length&&(mode===undefined||mode==='--guarded-development'),'Unrecognized build mode');
+const guarded=mode==='--guarded-development';
 assert(basePath&&outPath&&tar&&bundler&&/^v\d{4}\.\d{2}\.\d{2}\.PAYROLL-PDF-RC\d+$/.test(version||''),'Specify BASE OUT PDF_TGZ ESBUILD_TGZ VERSION');
 const base=path.resolve(basePath),out=path.resolve(outPath),here=path.dirname(fileURLToPath(import.meta.url));
 assert(!fs.existsSync(out),'Output exists; no overwrite');
@@ -64,6 +68,15 @@ try{
  c=once(c,'const bytes=await file.arrayBuffer();if(done)return;','if(sw.controller!==controller){job.finish(manual(\'sandbox-unavailable\'));return;}\n         const bytes=await file.arrayBuffer();if(done)return;\n         if(sw.controller!==controller){job.finish(manual(\'sandbox-unavailable\'));return;}');
  c=once(c,"   }catch{job.finish(manual('sandbox-unavailable'));}\n  });","   }catch{job.finish(manual('sandbox-unavailable'));}})();\n  });");
  fs.writeFileSync(path.join(assetDir,'isolated-client.mjs'),c);
+ let backupTransport=integrateBackupTransport(read('backup-transport.mjs'));
+ if(guarded){
+  const rootModules=integrateEpochRoots(fs.readFileSync(path.join(assetDir,'monthly-detail-transport.mjs'),'utf8'),backupTransport);
+  fs.writeFileSync(path.join(assetDir,'monthly-detail-transport.mjs'),rootModules.monthly);
+  backupTransport=rootModules.backup.replace('from "./write-epoch-prototype.mjs"','from "./payroll-import/write-epoch-prototype.mjs"');
+  const leaves=integrateEpochLeaves(read('cloud-read.mjs'),read('cloud-save.mjs'),read('month-cas.mjs'),{modulePath:'./payroll-feature.mjs'});
+  for(const [name,source] of Object.entries({'cloud-read.mjs':leaves.read,'cloud-save.mjs':leaves.save,'month-cas.mjs':leaves.month}))write(name,source);
+  write('ci/backup-generation.mjs',integrateEpochNativeBackup(read('ci/backup-generation.mjs')));
+ }
  // Named public exports only; one reviewed, self-contained ESM file.
  const exports={
  'payroll-form-ui':['mayLeavePayrollDraft'],'monthly-editor':['createMonthlyIncomeEditor','incomeSignature','reviewedIncomeRecord'],
@@ -72,6 +85,10 @@ try{
  'annual-editor':['createAnnualTaxPanel'],'annual-backup':['isAnnualKey','validateAnnualEntry','annualRestoreReview','requireAnnualPreview','validateAllAnnualLedgers','validateAllMonthlyDetailLedgers'],
  'isolated-client':['createIsolatedReader']
  };
+ if(guarded){
+  exports['epoch-leaf-transport']=['guardedLeafRead','guardedLeafPut'];
+  exports['write-epoch-prototype']=['prepareEpochWrite','requireWriteEpoch','householdData'];
+ }
  fs.writeFileSync(path.join(assetDir,'entry.mjs'),Object.entries(exports).map(([m,n])=>'export {'+n.join(',')+'} from "./'+m+'.mjs";').join('\n'));
  const esDir=path.join(assetDir,'esbuild');fs.mkdirSync(esDir);
  run('tar',['-xzf',path.resolve(bundler),'-C',esDir]); // tarball hash already checked above
@@ -87,7 +104,7 @@ try{
  html=once(html,"; script-src-attr 'none'\" />","; script-src-attr 'none'; worker-src 'self' blob:\" />");
  write('index.html',consolidate(html));
  write('backup-integrity.mjs',consolidate(integrateBackupIntegrity(read('backup-integrity.mjs'))));
- write('backup-transport.mjs',consolidate(integrateBackupTransport(read('backup-transport.mjs'))));
+ write('backup-transport.mjs',consolidate(backupTransport));
  let files=read('ci/public-files.mjs');
  files=once(files,"'onesync-panel.mjs'","'onesync-panel.mjs','payroll-feature.mjs'");
  files=once(files,"'nextphase.html'","'nextphase.html',"+JSON.stringify(sandboxName));
@@ -116,6 +133,13 @@ try{
  write('ci/prepare-release-shell.mjs',prep);
  adaptReleaseTests(work);
  run(process.execPath,[path.join(work,'ci/prepare-release-shell.mjs'),work,version]);
+ if(guarded){
+  fs.writeFileSync(path.join(work,'GUARDED-DEVELOPMENT-ONLY.txt'),'LOCAL ONLY. Rules activation, archive integration and production acceptance are incomplete. Do not deploy.\n');
+  // Deliberately invalidate deployment/staging commands without affecting
+  // the locally testable release modules; this mode is not a deliverable.
+  fs.rmSync(path.join(work,'firebase.json'),{force:true});
+  fs.rmSync(path.join(work,'ci/build-staging.mjs'),{force:true});
+ }
  fs.renameSync(work,out);
  console.log('LOCAL ONLY: '+out+'; annual writes staging-only; monthly detail writes staging-only.');
 }finally{if(fs.existsSync(work))fs.rmSync(work,{recursive:true,force:true});}
