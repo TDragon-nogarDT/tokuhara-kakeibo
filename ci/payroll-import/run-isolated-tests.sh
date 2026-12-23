@@ -24,6 +24,7 @@ node check-legacy-release-boundary.mjs ../..
 node check-annual-revision-ledger.mjs ../..
 node check-monthly-detail-ledger.mjs ../..
 node check-monthly-transport.mjs
+node check-write-epoch-prototype.mjs
 version=v2026.12.23.PAYROLL-PDF-RC4
 node build-release-candidate.mjs ../.. "$tmp/candidate" "$tmp/pdfjs-dist-6.5.438.tgz" "$tmp/esbuild-linux-x64-0.28.2.tgz" "$version"
 node "$tmp/candidate/ci/check-release-suite.mjs" source "$tmp/candidate"
