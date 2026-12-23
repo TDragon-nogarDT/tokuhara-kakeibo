@@ -6,11 +6,12 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {integrateBackupIntegrity,integrateBackupTransport} from './integrate-annual-backup.mjs';
 import {createDetail,detailDraft} from './payroll-details.mjs';
 import {emptyAnnual,updateAnnual,formSlip,amounts,annualKey} from './annual-core.mjs';
+import {readAnnualLedger,planAnnualAppend} from './annual-revision-ledger.mjs';
 const root=path.resolve(process.argv[2]??'.'),here=path.dirname(fileURLToPath(import.meta.url)),temp=fs.mkdtempSync(path.join(os.tmpdir(),'annual-backup-'));
 const read=name=>fs.readFileSync(path.join(root,name),'utf8'),mod=async name=>import(pathToFileURL(path.join(temp,name)).href);
 try{
  fs.mkdirSync(path.join(temp,'payroll-import'));
- for(const name of ['annual-core.mjs','annual-backup.mjs','payroll-details.mjs','core.mjs'])fs.copyFileSync(path.join(here,name),path.join(temp,'payroll-import',name));
+ for(const name of ['annual-core.mjs','annual-backup.mjs','annual-revision-ledger.mjs','payroll-details.mjs','core.mjs'])fs.copyFileSync(path.join(here,name),path.join(temp,'payroll-import',name));
  const integrated=process.argv.includes('--integrated');
  if(integrated){
   for(const file of ['backup-integrity.mjs','backup-transport.mjs','payroll-feature.mjs'])fs.copyFileSync(path.join(root,file),path.join(temp,file));
@@ -77,5 +78,29 @@ try{
  await assert.rejects(()=>restore(detailBackup,preserved.token),/復元テスト/);
  assert.equal(writes,1);
  console.log('PASS: detail backup encrypted roundtrip, missing detail refusal, invalid schema, changed baseline and preview guard');
+ const firstPlan=planAnnualAppend(await readAnnualLedger(base,2026,'tocchan'),a,2026,'tocchan');
+ const ledger1={...base,[firstPlan.key]:firstPlan.raw};
+ const secondPlan=planAnnualAppend(await readAnnualLedger(ledger1,2026,'tocchan'),latest,2026,'tocchan');
+ const ledger2={...ledger1,[secondPlan.key]:secondPlan.raw};
+ live={...ledger2};etag++;
+ const ledgerExport=await exportBackupSnapshot({},deps);
+ assert.equal(ledgerExport[secondPlan.key],secondPlan.raw);
+ const ledgerEncrypted=await sealLocalBackup(ledgerExport,key,{scope});
+ assert.deepEqual(await unsealLocalBackup(ledgerEncrypted.bytes,key,{expectedScope:scope}),ledgerExport);
+ for(const older of [snapshot(base),snapshot(ledger1),snapshot(ledger2)]){
+  const plan=await prepareRestoreBackup(older,deps);
+  assert.equal(plan.annualReview.summary.records,1);assert.equal(plan.annualReview.summary.rollback,0);
+  assert.deepEqual(plan.target,ledger2);
+  await restore(older,plan.annualReview.token);
+ }
+ assert.equal(writes,1);
+ const conflict=JSON.stringify({...JSON.parse(secondPlan.raw),record:updateAnnual(a,{type:'coverage',coverage:'partial'},now)});
+ await assert.rejects(()=>prepareRestoreBackup(snapshot({...ledger2,[secondPlan.key]:conflict}),deps),/異なる内容/);
+ await assert.rejects(()=>prepareRestoreBackup(snapshot({...base,[secondPlan.key]:secondPlan.raw}),deps),/欠落/);
+ assert.throws(()=>tkValidateBackupData({...base,'tokuhara-payroll-annual-ledger-invalid':firstPlan.raw}));
+ await assert.rejects(()=>prepareRestoreBackup(snapshot({...ledger2,[k]:json(a)}),deps),/混在/);
+ live={...base,[secondPlan.key]:secondPlan.raw};await assert.rejects(()=>exportBackupSnapshot({},deps),/欠落/);
+ assert.equal(writes,1);
+ console.log('PASS: actual restore union/preview, encrypted ledger roundtrip, history gaps, overlap conflicts and old-format collision; no writes for identical target');
  console.log('PASS: annual JSON/encrypted backup, old-reader compatibility, strict schema, missing-key guard, restore preview identity, changed snapshot, CAS, and readback');
 }finally{fs.rmSync(temp,{recursive:true,force:true});}

@@ -17,10 +17,10 @@ try{
  const {publicModules}=await import(new URL('file://'+path.resolve(root,'ci/public-files.mjs')));
  for(const name of publicModules)fs.copyFileSync(path.join(root,name),path.join(temp,name));
  fs.copyFileSync(path.join(root,'nextphase.html'),path.join(temp,'nextphase.html'));
- for(const name of ['payroll-details.mjs','payroll-form-ui.mjs','monthly-editor.mjs','core.mjs','isolated-client.mjs','annual-core.mjs','annual-store.mjs','annual-editor.mjs','annual-trend.mjs','annual-backup.mjs'])fs.copyFileSync(path.join(here,name),path.join(temp,'payroll-import',name));
+ for(const name of ['payroll-details.mjs','payroll-form-ui.mjs','monthly-editor.mjs','core.mjs','isolated-client.mjs','annual-core.mjs','annual-store.mjs','annual-editor.mjs','annual-trend.mjs','annual-backup.mjs','annual-revision-ledger.mjs'])fs.copyFileSync(path.join(here,name),path.join(temp,'payroll-import',name));
  fs.copyFileSync(sandbox,path.join(temp,'payroll-sandbox.html'));
  fs.copyFileSync(path.join(here,'fixtures.json'),path.join(temp,'ci','fixtures.json'));
- fs.writeFileSync(path.join(temp,'index.html'),integrateBackupHtml(integrateAnnual(integrateMonthly(fs.readFileSync(path.join(root,'index.html'),'utf8')))));
+ fs.writeFileSync(path.join(temp,'index.html'),integrateBackupHtml(integrateAnnual(integrateMonthly(fs.readFileSync(path.join(root,'index.html'),'utf8')),{useLedger:true})));
  fs.writeFileSync(path.join(temp,'backup-integrity.mjs'),integrateBackupIntegrity(fs.readFileSync(path.join(root,'backup-integrity.mjs'),'utf8')));
  fs.writeFileSync(path.join(temp,'backup-transport.mjs'),integrateBackupTransport(fs.readFileSync(path.join(root,'backup-transport.mjs'),'utf8')));
  let script=fs.readFileSync(path.join(root,'ci/check-app-flow-browser.mjs'),'utf8');
@@ -28,9 +28,17 @@ try{
  replace("serviceWorkers:'block',","");
  replace('for(const width of [412,1366])','for(const width of [360,1366])'); // Test adapter itself injects no SW; opaque sandbox must not receive Playwright's serviceWorker getter override.
  replace('window.__tokuharaAppCheckInternal={getToken:async()=>({token:"synthetic-only"})};','window.__tokuharaAppCheckInternal={getToken:async()=>({token:"synthetic-only"})};\nwindow.syntheticChangeAuth=()=>{syntheticAuth.currentUser={uid:"different-synthetic-account"}};');
- replace('const modules=new Set(publicModules.map(n=>\'/\'+n));',`const modules=new Set([...publicModules.map(n=>'/'+n),'/payroll-import/payroll-details.mjs','/payroll-import/payroll-form-ui.mjs','/payroll-import/monthly-editor.mjs','/payroll-import/core.mjs','/payroll-import/isolated-client.mjs','/payroll-import/annual-core.mjs','/payroll-import/annual-store.mjs','/payroll-import/annual-editor.mjs','/payroll-import/annual-trend.mjs','/payroll-import/annual-backup.mjs']);\nconst payrollFixtures=JSON.parse(fs.readFileSync(new URL('./fixtures.json',import.meta.url)));\nconst annualKey='tokuhara-income-tax-2026-tocchan-v1';`);
+ replace('const modules=new Set(publicModules.map(n=>\'/\'+n));',`const modules=new Set([...publicModules.map(n=>'/'+n),'/payroll-import/payroll-details.mjs','/payroll-import/payroll-form-ui.mjs','/payroll-import/monthly-editor.mjs','/payroll-import/core.mjs','/payroll-import/isolated-client.mjs','/payroll-import/annual-core.mjs','/payroll-import/annual-store.mjs','/payroll-import/annual-editor.mjs','/payroll-import/annual-trend.mjs','/payroll-import/annual-backup.mjs','/payroll-import/annual-revision-ledger.mjs']);\nconst payrollFixtures=JSON.parse(fs.readFileSync(new URL('./fixtures.json',import.meta.url)));\nconst annualPrefix='tokuhara-payroll-annual-ledger-2026-tocchan-r';
+const akey=n=>annualPrefix+String(n).padStart(6,'0')+'-v1';
+const annualWrites=()=>writes.filter(k=>k.startsWith(annualPrefix));
+const currentAnnual=()=>JSON.parse(records.get(akey([...records.keys()].filter(k=>k.startsWith(annualPrefix)).length))).record;
+const appendCompetitor=async record=>{
+ const prior=records.get(akey(record.revision-1));
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(prior))),n=>n.toString(16).padStart(2,'0')).join('');
+ records.set(akey(record.revision),JSON.stringify({schema:1,previous:hash,record}));revisions.set(akey(record.revision),1);
+};`);
  replace("if(modules.has(url.pathname))return reply", "if(url.pathname==='/payroll-sandbox.html')return reply(200,fs.readFileSync(path.join(root,'payroll-sandbox.html')),{'Content-Type':'text/html; charset=utf-8'});\n  if(modules.has(url.pathname))return reply");
- replace("![monthKey,'tokuhara-last-update-v1','tokuhara-locked-v1'].includes(key)","![annualKey,'tokuhara-last-update-v1','tokuhara-locked-v1'].includes(key)");
+ replace("![monthKey,'tokuhara-last-update-v1','tokuhara-locked-v1'].includes(key)","!key.startsWith(annualPrefix)&&!['tokuhara-last-update-v1','tokuhara-locked-v1'].includes(key)");
  replace("const key=url.pathname.startsWith(dbPrefix)",`if(url.pathname===dbPrefix.slice(0,-1)+'.json'&&req.method==='GET'&&url.search==='?auth=synthetic-only'&&req.headers['x-firebase-appcheck']==='synthetic-only'){reads.push('root');return reply(200,JSON.stringify(Object.fromEntries(records)),{'Content-Type':'application/json',ETag:'"synthetic-root"'});}
  const key=url.pathname.startsWith(dbPrefix)`);
  replace("url.pathname.startsWith(dbPrefix)&&url.search===", "(url.pathname.startsWith(dbPrefix)||url.pathname===dbPrefix.slice(0,-1)+'.json')&&url.search===");
@@ -61,31 +69,31 @@ try{
    assert.equal(writes.length,0);
    await editor.getByRole('checkbox').check();await editor.getByRole('button',{name:'保存',exact:true}).click();
    await editor.waitFor({state:'hidden'});
-   assert.equal(writes.filter(k=>k===annualKey).length,1);
-   const actual=JSON.parse(records.get(annualKey));
+   assert.equal(annualWrites().length,1);
+   const actual=currentAnnual();
    assert.equal(actual.slips[0].payment,7000000);assert.equal(actual.slips[0].withholdingTax,250000);
    assert.equal(actual.coverage,'unknown');assert.equal(actual.person,'tocchan');
    assert.equal(records.get('personal_'+fixture.month+'_tocchan'),JSON.stringify(withDetail));
    await panel.getByLabel('この年の全給与が登録済みの票に含まれ、重複関係を確認しました。').check();
    await panel.getByRole('button',{name:'対象範囲を確認済みにする'}).click();
    await panel.getByText('対象範囲確認済み',{exact:true}).waitFor();
-   assert.equal(JSON.parse(records.get(annualKey)).coverage,'all');
-   const priorAnnual='tokuhara-income-tax-2025-tocchan-v1';
-   const priorRecord=JSON.parse(records.get(annualKey));priorRecord.year=2025;priorRecord.slips[0].payment=6000000;
-   records.set(priorAnnual,JSON.stringify(priorRecord));
+   assert.equal(currentAnnual().coverage,'all');
+   const priorAnnual='tokuhara-payroll-annual-ledger-2025-tocchan-r000001-v1';
+   const priorRecord=currentAnnual();priorRecord.year=2025;priorRecord.revision=1;priorRecord.slips[0].payment=6000000;
+   records.set(priorAnnual,JSON.stringify({schema:1,previous:null,record:priorRecord}));
    assert.equal(reads.filter(k=>k===priorAnnual).length,0);
    const trend=panel.getByRole('region',{name:'年次推移',exact:true});
    await trend.getByRole('button',{name:'年次推移を表示'}).click();
    await trend.getByText('6,000,000円',{exact:true}).waitFor();
    await trend.getByText('前年比 +16.7%（+1,000,000円）',{exact:true}).waitFor();
    await page.waitForFunction(()=>document.querySelector('[aria-label="年次推移"]')?.textContent.includes('2022年')&&!document.querySelector('[aria-label="年次推移"]')?.textContent.includes('取得中…'));
-   const priorReads=reads.filter(k=>k===priorAnnual).length;
+   const priorReads=reads.filter(k=>k==='root').length;
    await panel.getByRole('button',{name:'世帯',exact:true}).click();
    await trend.getByText('未登録・対象範囲未確認',{exact:true}).first().waitFor();
    assert.equal(await trend.getByText('6,000,000円',{exact:true}).count(),0);
    await panel.getByRole('button',{name:'とっくん',exact:true}).click();
    await trend.getByText('6,000,000円',{exact:true}).waitFor();
-   assert.equal(reads.filter(k=>k===priorAnnual).length,priorReads);
+   assert.equal(reads.filter(k=>k==='root').length,priorReads);
    await trend.getByRole('button',{name:'年次推移を閉じる'}).click();
    records.delete(priorAnnual);
 
@@ -95,7 +103,7 @@ try{
    await recon.getByLabel('明細額面に含まれない課税支給額（加算）').fill('0');
    await recon.getByRole('checkbox').check();await recon.getByRole('button',{name:'照合内容を保存'}).click();
    await panel.getByText('任意照合済（入力内容に基づく確認）',{exact:true}).waitFor();
-   assert.equal(JSON.parse(records.get(annualKey)).reconciliation.payrollCoverageConfirmed,true);
+   assert.equal(currentAnnual().reconciliation.payrollCoverageConfirmed,true);
    // Change only monthly salary to demonstrate the source fingerprint invalidates.
    const monthlyKey='personal_'+fixture.month+'_tocchan';
    const changedMonthly={...JSON.parse(records.get(monthlyKey)),income:120001};
@@ -115,11 +123,11 @@ try{
    await panel.getByRole('button',{name:'編集：現勤務先',exact:true}).waitFor();
    await panel.getByRole('button',{name:'編集：現勤務先',exact:true}).click();
    await editor.getByLabel('支払金額',{exact:true}).fill('7100000');
-   const competitor={...JSON.parse(records.get(annualKey)),revision:4};records.set(annualKey,JSON.stringify(competitor));revisions.set(annualKey,(revisions.get(annualKey)||0)+1);
+   const competitor={...currentAnnual(),revision:4};await appendCompetitor(competitor);
    await editor.getByRole('checkbox').check();await editor.getByRole('button',{name:'保存',exact:true}).click();
    await panel.getByText('保存結果を確認できませんでした。再送せず「更新」で登録内容を確認してください。',{exact:true}).waitFor();
-   assert.equal(writes.filter(k=>k===annualKey).length,3);
-   assert.deepEqual(JSON.parse(records.get(annualKey)),competitor);
+   assert.equal(annualWrites().length,3);
+   assert.deepEqual(currentAnnual(),competitor);
    await page.reload();await monthSelect(page).waitFor();
    // Preview exact JSON backup against current root; never issue a root PUT.
    await page.evaluate(()=>window.syntheticBackupAlert('synthetic restore preview'));
@@ -127,14 +135,13 @@ try{
    await click(page,'📤 復元');
    const textarea=page.getByPlaceholder('バックアップデータをここに貼り付け...');
    const rawBackup={...Object.fromEntries(records),schemaVersion:1,_version:2,_date:'2026-12-23T03:00:00.000Z'};
-   const missing={...rawBackup};delete missing[annualKey];
+   const missing={...rawBackup};for(const k of Object.keys(missing).filter(k=>k.startsWith(annualPrefix)))delete missing[k];
    await textarea.fill(JSON.stringify(missing));await click(page,'🧪 復元テスト');
-   await page.getByText('復元テスト不合格',{exact:false}).first().waitFor();
-   await page.getByText('バックアップに既存の源泉徴収票の記録がありません',{exact:false}).first().waitFor();
+   await page.getByRole('region',{name:'年次データの復元対象'}).getByText('対象：1件 ／ 票：1件 ／ 変更：0件',{exact:true}).waitFor();
    await textarea.fill(JSON.stringify(rawBackup));await click(page,'🧪 復元テスト');
    const preview=page.getByRole('region',{name:'年次データの復元対象'});await preview.waitFor();
    await preview.getByText('対象：1件 ／ 票：1件 ／ 変更：0件',{exact:true}).waitFor();
-   assert.equal(writes.filter(k=>k===annualKey).length,3);
+   assert.equal(annualWrites().length,3);
    await page.getByRole('button',{name:'✕',exact:true}).last().click();
    await page.evaluate(()=>window.syntheticBackupAlert(null));
    await navigate(page,'管理');await click(page,'📊 年収・税金');
@@ -144,9 +151,9 @@ try{
    assert.equal(await editor.getByLabel('支払金額',{exact:true}).inputValue(),'7000000');
    await page.evaluate(()=>window.syntheticChangeAuth());
    await editor.getByLabel('支払金額',{exact:true}).fill('7100000');await editor.getByRole('checkbox').check();
-   await editor.getByRole('button',{name:'保存',exact:true}).click();assert.equal(writes.filter(k=>k===annualKey).length,3);
+   await editor.getByRole('button',{name:'保存',exact:true}).click();assert.equal(annualWrites().length,3);
    assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);assert.deepEqual(rejected,[]);
-   console.log('PASS: annual PDF review, year mismatch, explicit save, coverage, trend, restore preview, household separation, conflict and auth, '+width);
+   console.log('PASS: annual PDF review, year mismatch, explicit save, coverage, trend, old backup preserving latest, household separation, conflict and auth, '+width);
    continue;
  `);
  fs.writeFileSync(path.join(temp,'ci/test.mjs'),script);

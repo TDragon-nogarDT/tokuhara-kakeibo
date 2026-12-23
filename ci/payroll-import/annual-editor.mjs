@@ -129,7 +129,7 @@ export function createAnnualTaxPanel(React,{jsx,jsxs},store,readerFactory=create
       ...record.slips.map(s=>jsxs('div',{style:{borderBottom:'1px solid '+h.glassBorder,paddingBottom:9,display:'grid',gap:6},children:[
        line(s.payerLabel,yen(s.payment)),paragraph(s.overlap==='independent'?'独立した票':s.overlap==='included'?'別の票に含まれる（合計対象外）':'重複未確認（合計対象外）'),
        jsxs('div',{style:{display:'flex',gap:8,flexWrap:'wrap'},children:[action('編集：'+s.payerLabel,()=>open(s),locked||!!draft||!!recon),action('登録を取り消す：'+s.payerLabel,()=>{setRemoving(s.id);setNotice('');},locked||!!draft||!!recon)]}),
-       removing===s.id&&jsxs('div',{role:'alert',children:[paragraph(year+'年分・'+names[person]+'・'+s.payerLabel+'の登録を取り消します。月次給与は変更しません。'),action('取り消しを確定',()=>save({type:'remove',id:s.id}),locked,true),action('戻る',()=>setRemoving(null),saving)]})
+       removing===s.id&&jsxs('div',{role:'alert',children:[paragraph(year+'年分・'+names[person]+'・'+s.payerLabel+'の登録を取り消します。月次給与は変更しません。履歴方式では取消前の記録がバックアップ・履歴に残ります。'),action('取り消しを確定',()=>save({type:'remove',id:s.id}),locked,true),action('戻る',()=>setRemoving(null),saving)]})
       ]},s.id)),
       action(record.slips.length?'源泉徴収票を追加':'源泉徴収票を登録',()=>open(null),locked||!!draft||!!recon||record.slips.length>=20,true),
       record.slips.length>0&&check('この年の全給与が登録済みの票に含まれ、重複関係を確認しました。',coverConfirm,setCoverConfirm,locked||!!draft||!!recon||record.slips.some(s=>s.overlap==='unknown')),

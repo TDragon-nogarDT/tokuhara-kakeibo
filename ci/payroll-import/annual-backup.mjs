@@ -1,16 +1,20 @@
 import {reviewDetailRestore} from "./payroll-details.mjs";
 // Shared annual schema used by JSON backup, encrypted backups and restore preview.
 import {parseAnnual,people} from './annual-core.mjs';
+import {isAnnualLedgerKey,validateAnnualLedgerEntry,validateAllAnnualLedgers} from './annual-revision-ledger.mjs';
 const prefix='tokuhara-income-tax-';
-export function isAnnualKey(key){return typeof key==='string'&&key.startsWith(prefix);}
+const isLegacyAnnualKey=key=>typeof key==='string'&&key.startsWith(prefix);
+export function isAnnualKey(key){return isLegacyAnnualKey(key)||isAnnualLedgerKey(key);}
+export {validateAllAnnualLedgers};
 export function validateAnnualEntry(key,raw){
- if(!isAnnualKey(key))return null;
+ if(isAnnualLedgerKey(key))return validateAnnualLedgerEntry(key,raw).record;
+ if(!isLegacyAnnualKey(key))return null;
  const m=/^tokuhara-income-tax-(\d{4})-(tocchan|sae)-v1$/.exec(key);
  if(!m||typeof raw!=='string')throw Error('源泉徴収票の保存キーまたは形式が不正です');
  try{const r=parseAnnual(raw,Number(m[1]),m[2]);if(r.revision<1)throw Error("revision");return r;}catch{throw Error('源泉徴収票の年・人物・保存形式が不正です: '+key);}
 }
 function entries(data){
- return Object.keys(data).filter(isAnnualKey).sort().map(key=>[key,data[key],validateAnnualEntry(key,data[key])]);
+ return Object.keys(data).filter(isLegacyAnnualKey).sort().map(key=>[key,data[key],validateAnnualEntry(key,data[key])]);
 }
 // Expose counts and revisions only. Do not add amounts, file names, or source
 // document data to logs, restore metadata, or the on-screen summary.
@@ -24,8 +28,19 @@ export async function annualRestoreReview(current,incoming,sessionUid,subtle=glo
   const prior=byKey.get(key);return {year:r.year,person:r.person,beforeRevision:prior?.[2].revision??null,afterRevision:r.revision,
    beforeSlips:prior?.[2].slips.length??0,afterSlips:r.slips.length,changed:prior?.[1]!==raw,rollback:!!prior&&r.revision<prior[2].revision};
  });
+ const oldLedgers=await validateAllAnnualLedgers(current,subtle);
+ await validateAllAnnualLedgers(incoming,subtle);
+ for(const key of Object.keys(incoming).filter(isAnnualLedgerKey)){
+  if(Object.hasOwn(current,key)&&current[key]!==incoming[key])throw Error('年次履歴の同じ版に異なる内容があります');
+ }
+ const merged=await validateAllAnnualLedgers({...current,...incoming},subtle);
+ for(const [scope,head] of merged){
+  const prior=oldLedgers.get(scope),r=head.record;
+  rows.push({year:r.year,person:r.person,beforeRevision:prior?.record.revision??null,afterRevision:r.revision,
+   beforeSlips:prior?.record.slips.length??0,afterSlips:r.slips.length,changed:prior?.raw!==head.raw,rollback:false});
+ }
  rows.sort((a,b)=>b.year-a.year||people.indexOf(a.person)-people.indexOf(b.person));
- const hash=await subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([sessionUid,detailReview.before,before.map(([k,r])=>[k,r]),Object.entries(incoming).sort(([a],[b])=>a<b?-1:a>b?1:0)])));
+ const hash=await subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([sessionUid,detailReview.before,[...before.map(([k,r])=>[k,r]),...Object.entries(current).filter(([k])=>isAnnualLedgerKey(k)).sort(([a],[b])=>a<b?-1:a>b?1:0)],Object.entries(incoming).sort(([a],[b])=>a<b?-1:a>b?1:0)])));
  const token=Array.from(new Uint8Array(hash)).map(x=>x.toString(16).padStart(2,'0')).join('');
  return {token,summary:{detailRecords:detailReview.summary.records,detailChanged:detailReview.summary.changed,detailRollback:detailReview.summary.rollback,detailRows:detailReview.summary.rows,records:rows.length,slips:rows.reduce((n,r)=>n+r.afterSlips,0),changed:rows.filter(r=>r.changed).length,rollback:rows.filter(r=>r.rollback).length,rows}};
 }

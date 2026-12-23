@@ -39,7 +39,11 @@ function context({appCheck`],
  ]);
  edit('check-expense-layout-browser',[["extract('function cN(','function Mde(')","extract('function cN(','const TkMonthlyIncomeEditor=')"]]);
  edit('check-integrated-ui-browser',[["'/backup-integrity.mjs']","'/backup-integrity.mjs','/payroll-feature.mjs']"],["extract('function TkLifePlan(','function kde(')","extract('function TkLifePlan(','const TkAnnualTaxStore=')"]]);
- edit('check-app-flow-browser',[["await click(page,'📊 年収');await visible(page,'2026年 家族全体の収支');await click(page,'この年の年収を集計する');await visible(page,'給与・賞与の控除差額分析');","await click(page,'📊 年収・税金');await visible(page,'2026年分');await visible(page,'年間サマリー');await page.locator('summary').filter({hasText:'従来の年収・月別明細集計'}).click();await click(page,'この年の年収を集計する');await visible(page,'給与・賞与の控除差額分析');"]]);
+ edit('check-app-flow-browser',[
+  ["const key=url.pathname.startsWith(dbPrefix)",`if(url.pathname===dbPrefix.slice(0,-1)+'.json'&&req.method==='GET'&&url.search==='?auth=synthetic-only'&&req.headers['x-firebase-appcheck']==='synthetic-only'){reads.push('root');return reply(200,JSON.stringify(Object.fromEntries(records)),{'Content-Type':'application/json',ETag:'"synthetic-root"'});}
+ const key=url.pathname.startsWith(dbPrefix)`],
+  ["url.pathname.startsWith(dbPrefix)&&url.search===","(url.pathname.startsWith(dbPrefix)||url.pathname===dbPrefix.slice(0,-1)+'.json')&&url.search==="],
+  ["await click(page,'📊 年収');await visible(page,'2026年 家族全体の収支');await click(page,'この年の年収を集計する');await visible(page,'給与・賞与の控除差額分析');","await click(page,'📊 年収・税金');await visible(page,'2026年分');await visible(page,'年間サマリー');await page.locator('summary').filter({hasText:'従来の年収・月別明細集計'}).click();await click(page,'この年の年収を集計する');await visible(page,'給与・賞与の控除差額分析');"]]);
  const suite=path.join(root,'ci/check-release-suite.mjs');
  let s=fs.readFileSync(suite,'utf8');
  if(s.includes("run('ci/payroll-import/check-annual-backup.mjs',[root]);"))fs.writeFileSync(suite,s.replace("run('ci/payroll-import/check-annual-backup.mjs',[root]);","run('ci/payroll-import/check-annual-backup.mjs',[root,'--integrated']);"));

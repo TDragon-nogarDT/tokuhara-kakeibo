@@ -1,4 +1,4 @@
-// Prototype only. No UI integration, cloud adapter, migration or release flag.
+// Append-only annual revisions; client-side protection, not a server write barrier.
 // Store one immutable revision per root key. Old restore merges unknown keys;
 // therefore a genuine older app-generated backup cannot remove later revisions.
 import {annualKey,emptyAnnual,validateAnnual} from './annual-core.mjs';
@@ -11,6 +11,18 @@ export const ledgerKey=(year,person,revision)=>{
  ok(Number.isSafeInteger(revision)&&revision>=1&&revision<=maxRevision);
  return keyPrefix(year,person)+String(revision).padStart(6,'0')+'-v1';
 };
+export const isAnnualLedgerKey=key=>typeof key==='string'&&key.startsWith(prefix);
+export function validateAnnualLedgerEntry(key,raw){
+ const m=/^tokuhara-payroll-annual-ledger-(\d{4})-(tocchan|sae)-r(\d{6})-v1$/.exec(key);
+ ok(m&&typeof raw==='string'&&raw.length<100000);
+ const year=Number(m[1]),person=m[2],revision=Number(m[3]);
+ ok(key===ledgerKey(year,person,revision));
+ const entry=JSON.parse(raw);
+ ok(entry&&typeof entry==='object'&&Object.keys(entry).length===3&&entry.schema===1&&Object.hasOwn(entry,'previous')&&Object.hasOwn(entry,'record'));
+ ok(revision===1?entry.previous===null:typeof entry.previous==='string'&&hashRe.test(entry.previous));
+ const record=validateAnnual(entry.record,year,person);ok(record.revision===revision);
+ return {year,person,revision,entry,record};
+}
 const hash=async(raw,subtle)=>{
  const digest=await subtle.digest('SHA-256',new TextEncoder().encode(raw));
  return Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
@@ -22,14 +34,25 @@ export async function readAnnualLedger(data,year,person,subtle=globalThis.crypto
  const seen=[];
  for(const key of keys){
   const revision=record.revision+1;ok(key===ledgerKey(year,person,revision),'年次履歴に欠落・不正な版があります');
-  raw=data[key];ok(typeof raw==='string'&&raw.length<100000);
-  const entry=JSON.parse(raw);
-  ok(entry&&typeof entry==='object'&&Object.keys(entry).length===3&&entry.schema===1&&Object.hasOwn(entry,'previous')&&Object.hasOwn(entry,'record'));
+  raw=data[key];const {entry,record:validated}=validateAnnualLedgerEntry(key,raw);
   ok(entry.previous===previous,'年次履歴の連鎖が一致しません');
-  record=validateAnnual(entry.record,year,person);ok(record.revision===revision);
+  record=validated;ok(record.revision===revision);
   previous=await hash(raw,subtle);seen.push(key);
  }
  return {record,head:previous,raw,keys:seen};
+}
+// Validate every group, including malformed keys and unrelated years. Never
+// silently choose one of two storage formats for the same person/year.
+export async function validateAllAnnualLedgers(data,subtle=globalThis.crypto?.subtle){
+ const scopes=new Map();
+ for(const key of Object.keys(data).filter(isAnnualLedgerKey)){
+  const {year,person}=validateAnnualLedgerEntry(key,data[key]);
+  ok(!Object.hasOwn(data,annualKey(year,person)),'旧形式と年次履歴が混在しています');
+  scopes.set(year+':'+person,{year,person});
+ }
+ const results=new Map();
+ for(const [scope,{year,person}] of scopes)results.set(scope,await readAnnualLedger(data,year,person,subtle));
+ return results;
 }
 // Caller must read the current cloud head with session checks, then create the
 // exact next key using absent-value CAS, check readback, and never overwrite.

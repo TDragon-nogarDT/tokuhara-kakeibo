@@ -1,9 +1,9 @@
 // Scratch test integration only. All anchors must be exact and unique.
 import assert from 'node:assert/strict';
-export function integrateAnnual(html){
+export function integrateAnnual(html,{useLedger=false}={}){
  const replace=(a,b)=>{assert.equal(html.split(a).length,2,'Review annual integration anchor '+a.slice(0,100));html=html.replace(a,()=>b);};
  replace('import { buildExpenseCsv,','import {createAnnualStore} from "./payroll-import/annual-store.mjs";\nimport {attachPayrollDetails} from "./payroll-import/payroll-details.mjs";\nimport {createAnnualTaxPanel} from "./payroll-import/annual-editor.mjs";\nimport { buildExpenseCsv,');
- replace('function kde({master:',`const TkAnnualTaxStore=createAnnualStore({requireSession:tkRequireReadSession,readState:tkCloudGetState,saveExpected:(key,expected,raw,uid)=>{tkRequireReadSession(uid);tkSetWriteBaseline(key,expected);return tkCloudCasSave(key,raw,{allowUnloaded:false});},readMonth:Dt,buildReport:args=>attachPayrollDetails(buildIncomeDeductionReport(args),args.records)});
+ replace('function kde({master:',`const TkAnnualTaxStore=createAnnualStore({requireSession:tkRequireReadSession,readState:tkCloudGetState,saveExpected:(key,expected,raw,uid)=>{tkRequireReadSession(uid);tkSetWriteBaseline(key,expected);return tkCloudCasSave(key,raw,{allowUnloaded:false});},readMonth:Dt,${useLedger?"readLedgerRoot:()=>tkExportBackupSnapshot(),":""}buildReport:args=>attachPayrollDetails(buildIncomeDeductionReport(args),args.records)});
 const TkAnnualTaxPanel=createAnnualTaxPanel(A,u,TkAnnualTaxStore);
 function kde({master:`);
  replace('id:"income",l:"📊 年収"','id:"income",l:"📊 年収・税金"');
