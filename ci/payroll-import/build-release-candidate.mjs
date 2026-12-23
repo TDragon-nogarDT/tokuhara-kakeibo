@@ -67,8 +67,9 @@ try{
  // Named public exports only; one reviewed, self-contained ESM file.
  const exports={
  'payroll-form-ui':['mayLeavePayrollDraft'],'monthly-editor':['createMonthlyIncomeEditor','incomeSignature','reviewedIncomeRecord'],
+ 'monthly-detail-ledger':['validateMonthlyMarker'],'monthly-detail-transport':['loadMonthlyDetailGuard','saveMonthlyDetail'],
  'annual-store':['createAnnualStore'],'payroll-details':['attachPayrollDetails','validatePersonalDetails'],
- 'annual-editor':['createAnnualTaxPanel'],'annual-backup':['isAnnualKey','validateAnnualEntry','annualRestoreReview','requireAnnualPreview','validateAllAnnualLedgers'],
+ 'annual-editor':['createAnnualTaxPanel'],'annual-backup':['isAnnualKey','validateAnnualEntry','annualRestoreReview','requireAnnualPreview','validateAllAnnualLedgers','validateAllMonthlyDetailLedgers'],
  'isolated-client':['createIsolatedReader']
  };
  fs.writeFileSync(path.join(assetDir,'entry.mjs'),Object.entries(exports).map(([m,n])=>'export {'+n.join(',')+'} from "./'+m+'.mjs";').join('\n'));
@@ -76,7 +77,7 @@ try{
  run('tar',['-xzf',path.resolve(bundler),'-C',esDir]); // tarball hash already checked above
  run(path.join(esDir,'package/bin/esbuild'),[path.join(assetDir,'entry.mjs'),'--bundle','--format=esm','--platform=browser','--target=chrome140','--minify','--legal-comments=inline','--outfile='+path.join(work,'payroll-feature.mjs')]);
  const consolidate=s=>s.replace(/import \{([^}]+)\} from "\.\/payroll-import\/[^"]+\.mjs";\n/g,(_,names)=>'import {'+names+'} from "./payroll-feature.mjs";\n');
- let html=integrateBackupHtml(integrateAnnual(integrateMonthly(read('index.html'),{enableDetails:false}),{useLedger:true}));
+ let html=integrateBackupHtml(integrateAnnual(integrateMonthly(read('index.html'),{enableDetails:true,useLedger:true}),{useLedger:true,useMonthlyLedger:true}));
  // Initial annual creation writes are allowed solely on the synthetic staging
  // origin. Production release is intentionally not capable of this write.
  html=once(html,'saveExpected:(key,expected,raw,uid)=>{tkRequireReadSession(uid);','saveExpected:(key,expected,raw,uid)=>{if(!window.APP_VERSION.endsWith("-STAGING")||!["https://tokuhara-kakeibo-staging.web.app","https://tokuhara-kakeibo-staging.firebaseapp.com","http://127.0.0.1:8787","http://localhost:8787"].includes(location.origin))throw Error("年次登録は検証環境のみ");tkRequireReadSession(uid);');
@@ -116,5 +117,5 @@ try{
  adaptReleaseTests(work);
  run(process.execPath,[path.join(work,'ci/prepare-release-shell.mjs'),work,version]);
  fs.renameSync(work,out);
- console.log('LOCAL ONLY: '+out+'; annual writes staging-only; monthly detail writes disabled.');
+ console.log('LOCAL ONLY: '+out+'; annual writes staging-only; monthly detail writes staging-only.');
 }finally{if(fs.existsSync(work))fs.rmSync(work,{recursive:true,force:true});}

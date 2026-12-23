@@ -11,7 +11,7 @@ const root=path.resolve(process.argv[2]??'.'),here=path.dirname(fileURLToPath(im
 const read=name=>fs.readFileSync(path.join(root,name),'utf8'),mod=async name=>import(pathToFileURL(path.join(temp,name)).href);
 try{
  fs.mkdirSync(path.join(temp,'payroll-import'));
- for(const name of ['annual-core.mjs','annual-backup.mjs','annual-revision-ledger.mjs','payroll-details.mjs','core.mjs'])fs.copyFileSync(path.join(here,name),path.join(temp,'payroll-import',name));
+ for(const name of ['annual-core.mjs','annual-backup.mjs','annual-revision-ledger.mjs','payroll-details.mjs','monthly-detail-ledger.mjs','core.mjs'])fs.copyFileSync(path.join(here,name),path.join(temp,'payroll-import',name));
  const integrated=process.argv.includes('--integrated');
  if(integrated){
   for(const file of ['backup-integrity.mjs','backup-transport.mjs','payroll-feature.mjs'])fs.copyFileSync(path.join(root,file),path.join(temp,file));

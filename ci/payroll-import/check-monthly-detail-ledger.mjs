@@ -26,7 +26,7 @@ await assert.rejects(()=>planMonthlyDetailSave(old.target,sheet,person,{expected
 await assert.rejects(()=>planMonthlyDetailSave(save.target,sheet,person,{expectedPersonal:baseRoot[p],expectedHead:null,next}),/別端末/);
 await assert.rejects(()=>planMonthlyDetailSave({...save.target,'tokuhara-locked-v1':'["2026-12"]'},sheet,person,{expectedPersonal:save.personalRaw,expectedHead:h.head,next}),/締め済み/);
 await assert.rejects(()=>planMonthlyDetailSave(save.target,sheet,person,{expectedPersonal:save.personalRaw,expectedHead:h.head,next:{...next,expenses:[]}}),/他の項目/);
-const remove=await planMonthlyDetailSave(save.target,sheet,person,{expectedPersonal:save.personalRaw,expectedHead:h.head,next:{...next,payrollDetailsV1:{salary:null,bonus:null}}});
+const remove=await planMonthlyDetailSave(save.target,sheet,person,{expectedPersonal:save.personalRaw,expectedHead:h.head,next:{...JSON.parse(save.personalRaw),payrollDetailsV1:{salary:null,bonus:null}}});
 assert.equal((await monthlyDetailStatus(remove.target,sheet,person)).states.salary,'missing');
 assert.equal((await monthlyDetailStatus({...remove.target,[p]:save.personalRaw},sheet,person)).states.salary,'stale');
 assert.equal(remove.target[save.ledgerKey],save.ledgerRaw);

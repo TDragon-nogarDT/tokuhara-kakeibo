@@ -10,7 +10,7 @@ const validAmount=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 const validMonth=s=>typeof s==='string'&&/^(?:19\d\d|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(s)&&s.slice(0,4)!=='9999';
 const own=(o,k)=>Object.hasOwn(o??{},k);
 export function incomeSignature(record){
- return JSON.stringify([...monthlyKeys,"payrollDetailsV1"].map(k=>own(record,k)?[true,record[k]]:[false]));
+ return JSON.stringify([...monthlyKeys,"payrollDetailsV1","payrollDetailRevisionV1"].map(k=>own(record,k)?[true,record[k]]:[false]));
 }
 export function incomeDraft(record){
  return Object.fromEntries(monthlyKeys.map(k=>[k,own(record,k)&&record[k]!=null?String(record[k]):'']));
@@ -43,7 +43,7 @@ function monthShift(month,offset){
  return Math.floor(n/12)+'-'+String(n%12+1).padStart(2,'0');
 }
 export function createMonthlyIncomeEditor(React,{jsx,jsxs},readerFactory=createIsolatedReader){
- return function MonthlyIncomeEditor({record,month,person,uid,sessionCurrent,onSave,onClose,theme:h,accent,detailsEnabled=false}){
+ return function MonthlyIncomeEditor({record,month,person,uid,sessionCurrent,onSave,onClose,theme:h,accent,detailsEnabled=false,loadLedger=null}){
   const [initial]=React.useState(()=>incomeDraft(record));
   const [baseline]=React.useState(()=>incomeSignature(record));
   const [scope]=React.useState(()=>({month,person,uid,baseline}));
@@ -53,6 +53,12 @@ export function createMonthlyIncomeEditor(React,{jsx,jsxs},readerFactory=createI
   const [intents,setIntents]=React.useState({salary:'keep',bonus:'keep'}),[detailOpen,setDetailOpen]=React.useState({});
   const resetIntent=k=>setIntents(old=>({...old,[k]:'keep'}));
 
+  const [ledger,setLedger]=React.useState(null),[ledgerError,setLedgerError]=React.useState(false);
+  React.useEffect(()=>{if(!loadLedger)return;let live=true;
+   loadLedger({month,person,uid}).then(result=>{if(!live)return;const stored=result.expectedPersonal===null?{income:0,expenses:[]}:JSON.parse(result.expectedPersonal);if(JSON.stringify(stored)!==JSON.stringify(record))throw Error('scope');setLedger(result);}).catch(()=>{if(live)setLedgerError(true);});
+   return()=>{live=false};
+  },[month,person,uid]);
+  const ledgerPending=!!loadLedger&&!ledger,staleKinds=detailKinds.filter(k=>ledger?.states[k]==='stale');
   const [pending,setPending]=React.useState(null);
   const [payMonth,setPayMonth]=React.useState('');
   const [confirmed,setConfirmed]=React.useState(false);
@@ -60,7 +66,7 @@ export function createMonthlyIncomeEditor(React,{jsx,jsxs},readerFactory=createI
   const [saving,setSaving]=React.useState(false),[saveUncertain,setSaveUncertain]=React.useState(false);
   const fileInputs=React.useRef({}),reader=React.useRef(null),seq=React.useRef(0),mounted=React.useRef(false),busy=React.useRef(false);
   const stale=baseline!==incomeSignature(record)||scope.month!==month||scope.person!==person||scope.uid!==uid||!uid;
-  const usable=()=>mounted.current&&!stale&&sessionCurrent(uid);
+  const usable=()=>mounted.current&&!stale&&!ledgerPending&&sessionCurrent(uid);
   const cancelRead=()=>{seq.current++;reader.current?.cancel();reader.current=null;};
   const clearReview=()=>{cancelRead();setPending(null);setPayMonth('');setConfirmed(false);};
   React.useLayoutEffect(()=>{mounted.current=true;return()=>{mounted.current=false;cancelRead();};},[]);
@@ -109,19 +115,25 @@ export function createMonthlyIncomeEditor(React,{jsx,jsxs},readerFactory=createI
   const dirty=!!pending||JSON.stringify(draft)!==JSON.stringify(initial)||detailKinds.some(k=>JSON.stringify(detailsDraft[k])!==JSON.stringify(detailDraft(originalDetails?.[k]))||intents[k]!=='keep');
   React.useEffect(()=>{if(!dirty||saving)return;const f=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',f);return()=>window.removeEventListener('beforeunload',f);},[dirty,saving]);
   React.useLayoutEffect(()=>registerPayrollDraftGuard(()=>!busy.current&&(!dirty||window.confirm("未保存の入力を破棄しますか？"))),[dirty]);
-  const save=async()=>{
-   if(!usable()||busy.current||saveUncertain||pending||invalid||!!detailError||inconsistent||!Object.keys(patch??{}).length)return;
+  const save=async(reset=false)=>{
+   if(!usable()||busy.current||saveUncertain||pending)return;
+   if(reset===true){
+    if(!staleKinds.length||!originalDetails||!window.confirm('古い控除内訳を取り消します。給与・賞与の基本額と過去の履歴は残します。よろしいですか？'))return;
+   }else if(staleKinds.length||invalid||!!detailError||inconsistent||!Object.keys(patch??{}).length)return;
+   const sending=reset===true?{payrollDetailsV1:{...originalDetails,...Object.fromEntries(staleKinds.map(k=>[k,null]))}}:patch;
    busy.current=true;setSaving(true);setNotice('');
-   try{const ok=await onSave(person,patch,scope);if(!mounted.current)return;if(ok===true){onClose();return;}setSaveUncertain(true);setNotice('保存結果を確認できませんでした。再送せず、画面を再読み込みして登録内容を確認してください。');}
+   try{const ok=await onSave(person,sending,{...scope,...(loadLedger?{ledger,reconfirmStale:reset===true}:{})});if(!mounted.current)return;if(ok===true){onClose();return;}setSaveUncertain(true);setNotice('保存結果を確認できませんでした。再送せず、画面を再読み込みして登録内容を確認してください。');}
    catch{if(mounted.current){setSaveUncertain(true);setNotice('保存結果を確認できませんでした。再送せず、画面を再読み込みして登録内容を確認してください。');}}
    finally{busy.current=false;if(mounted.current)setSaving(false);}
   };
   const {button,primary,control,section}=payrollFormStyles(h,accent);
-  const disabled=stale||saving||saveUncertain;
+  const disabled=stale||saving||saveUncertain||ledgerPending||!!staleKinds.length;
   const action=(title,fn,opts={})=>jsx('button',{type:'button',onClick:fn,disabled:opts.disabled,style:{...(opts.primary?primary:button),opacity:opts.disabled?.55:1,...opts.style},children:title});
   return jsxs('section',{'aria-label':'収入入力',style:{marginTop:12,display:'grid',gap:10,color:h.t1,fontSize:13},children:[
    jsx('strong',{children:(person==='tocchan'?'とっくん':'さえさん')+'｜'+month+' に使う収入'}),
    jsx('p',{style:{margin:0,color:h.t2,lineHeight:1.6},children:pdfPrivacy+' 基本金額は空欄で変更せず、0円は「0」と入力してください。'}),
+   ledgerPending&&jsx('p',{role:'status',children:ledgerError?'履歴を確認できません。閉じて再読み込みしてください。':'最新版の給与・賞与履歴を確認しています…'}),
+   staleKinds.length>0&&jsxs('div',{role:'alert',style:section,children:[jsx('strong',{children:'旧版の控除内訳があります'}),jsx('p',{children:staleKinds.map(k=>k==='salary'?'給与':'賞与').join('・')+'の控除内訳は集計対象外です。基本額は変えずに古い内訳を取り消してから、必要な内訳を再登録してください。'}),action('古い内訳を取り消して保存',()=>save(true),{primary:true,disabled:stale||saving||saveUncertain||!originalDetails})]}),
    ...groups.map(({kind,title,keys})=>jsxs('section',{'aria-label':title+'の入力',style:section,children:[
     jsxs('div',{style:{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,flexWrap:'wrap'},children:[
      jsx('strong',{children:title+'｜'+monthShift(month,kind==='salary'?-1:0)+' 支給分'}),
@@ -130,7 +142,7 @@ export function createMonthlyIncomeEditor(React,{jsx,jsxs},readerFactory=createI
     jsx('div',{style:{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:8},children:keys.map(k=>jsxs('label',{style:{display:'grid',gap:4,minWidth:0,color:h.t2,fontSize:12},children:[labels[k],jsx('input',{type:'text',inputMode:'numeric',value:draft[k],disabled,'aria-label':labels[k],placeholder:'未入力',onChange:e=>{clearReview();setNotice('');resetIntent(kind);setDraft(old=>({...old,[k]:e.target.value}));},style:control})]},k))})
     ,detailsEnabled&&jsxs('div',{style:{borderTop:'1px solid '+h.glassBorder,paddingTop:8,display:'grid',gap:8},children:[
      jsx('button',{type:'button','aria-expanded':!!detailOpen[kind],onClick:()=>setDetailOpen(o=>({...o,[kind]:!o[kind]})),style:{...button,textAlign:'left'},children:'税金・控除の内訳（任意）'}),
-     originalDetails?.[kind]&&jsx('span',{style:{color:h.t2},children:detailsMatch(originalDetails[kind],record,kind)?'記録時の基本額と一致（登録済み）':'基本額が変わりました。再確認が必要です。'}),
+     originalDetails?.[kind]&&jsx('span',{style:{color:h.t2},children:(!loadLedger||ledger?.states[kind]==='recorded')&&detailsMatch(originalDetails[kind],record,kind)?'記録時の基本額と一致（登録済み）':'基本額が変わりました。再確認が必要です。'}),
      detailOpen[kind]&&jsxs(React.Fragment,{children:[
       jsx('p',{style:{margin:0,color:h.t2},children:'明細に記載された金額のみ。空欄は未記録です。控除は手取りに反映済みのため支出には加えません。'}),
       ...detailKeys.map(k=>jsxs('label',{style:{display:'grid',gap:4,minWidth:0},children:[detailLabels[k],jsx('input',{type:'text',inputMode:signedDetailKeys.includes(k)?'text':'numeric','aria-label':title+'・'+detailLabels[k],disabled:disabled||intents[kind]==='remove',value:detailsDraft[kind][k],placeholder:'未記録',style:control,onChange:e=>{clearReview();resetIntent(kind);setDetailsDraft(o=>({...o,[kind]:{...o[kind],[k]:e.target.value}}));}})]},k)),
@@ -157,7 +169,7 @@ export function createMonthlyIncomeEditor(React,{jsx,jsxs},readerFactory=createI
    detailError&&jsx('p',{role:'alert',style:{margin:0,color:h.warning},children:detailError}),
    inconsistent&&jsx('p',{role:'alert',style:{margin:0,color:h.warning},children:'手取りが額面を超えています。明細と入力欄をご確認ください。'}),
    jsxs('div',{style:{display:'flex',gap:8,justifyContent:'flex-end'},children:[
-    action(saving?'保存中…':'保存',save,{primary:true,disabled:disabled||!!pending||invalid||!!detailError||inconsistent||!Object.keys(patch??{}).length,style:{flex:1}}),
+    action(saving?'保存中…':'保存',()=>save(),{primary:true,disabled:disabled||!!pending||invalid||!!detailError||inconsistent||!Object.keys(patch??{}).length,style:{flex:1}}),
     action('取消',()=>{if(dirty&&!window.confirm('未保存の入力を破棄しますか？'))return;clearReview();onClose();},{disabled:saving})
    ]})
   ]});

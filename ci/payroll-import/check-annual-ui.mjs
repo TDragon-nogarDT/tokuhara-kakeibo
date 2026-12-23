@@ -17,7 +17,7 @@ try{
  const {publicModules}=await import(new URL('file://'+path.resolve(root,'ci/public-files.mjs')));
  for(const name of publicModules)fs.copyFileSync(path.join(root,name),path.join(temp,name));
  fs.copyFileSync(path.join(root,'nextphase.html'),path.join(temp,'nextphase.html'));
- for(const name of ['payroll-details.mjs','payroll-form-ui.mjs','monthly-editor.mjs','core.mjs','isolated-client.mjs','annual-core.mjs','annual-store.mjs','annual-editor.mjs','annual-trend.mjs','annual-backup.mjs','annual-revision-ledger.mjs'])fs.copyFileSync(path.join(here,name),path.join(temp,'payroll-import',name));
+ for(const name of ['payroll-details.mjs','payroll-form-ui.mjs','monthly-editor.mjs','core.mjs','isolated-client.mjs','annual-core.mjs','annual-store.mjs','annual-editor.mjs','annual-trend.mjs','annual-backup.mjs','annual-revision-ledger.mjs','monthly-detail-ledger.mjs'])fs.copyFileSync(path.join(here,name),path.join(temp,'payroll-import',name));
  fs.copyFileSync(sandbox,path.join(temp,'payroll-sandbox.html'));
  fs.copyFileSync(path.join(here,'fixtures.json'),path.join(temp,'ci','fixtures.json'));
  fs.writeFileSync(path.join(temp,'index.html'),integrateBackupHtml(integrateAnnual(integrateMonthly(fs.readFileSync(path.join(root,'index.html'),'utf8')),{useLedger:true})));
@@ -28,7 +28,7 @@ try{
  replace("serviceWorkers:'block',","");
  replace('for(const width of [412,1366])','for(const width of [360,1366])'); // Test adapter itself injects no SW; opaque sandbox must not receive Playwright's serviceWorker getter override.
  replace('window.__tokuharaAppCheckInternal={getToken:async()=>({token:"synthetic-only"})};','window.__tokuharaAppCheckInternal={getToken:async()=>({token:"synthetic-only"})};\nwindow.syntheticChangeAuth=()=>{syntheticAuth.currentUser={uid:"different-synthetic-account"}};');
- replace('const modules=new Set(publicModules.map(n=>\'/\'+n));',`const modules=new Set([...publicModules.map(n=>'/'+n),'/payroll-import/payroll-details.mjs','/payroll-import/payroll-form-ui.mjs','/payroll-import/monthly-editor.mjs','/payroll-import/core.mjs','/payroll-import/isolated-client.mjs','/payroll-import/annual-core.mjs','/payroll-import/annual-store.mjs','/payroll-import/annual-editor.mjs','/payroll-import/annual-trend.mjs','/payroll-import/annual-backup.mjs','/payroll-import/annual-revision-ledger.mjs']);\nconst payrollFixtures=JSON.parse(fs.readFileSync(new URL('./fixtures.json',import.meta.url)));\nconst annualPrefix='tokuhara-payroll-annual-ledger-2026-tocchan-r';
+ replace('const modules=new Set(publicModules.map(n=>\'/\'+n));',`const modules=new Set([...publicModules.map(n=>'/'+n),'/payroll-import/payroll-details.mjs','/payroll-import/payroll-form-ui.mjs','/payroll-import/monthly-editor.mjs','/payroll-import/core.mjs','/payroll-import/isolated-client.mjs','/payroll-import/annual-core.mjs','/payroll-import/annual-store.mjs','/payroll-import/annual-editor.mjs','/payroll-import/annual-trend.mjs','/payroll-import/annual-backup.mjs','/payroll-import/annual-revision-ledger.mjs','/payroll-import/monthly-detail-ledger.mjs']);\nconst payrollFixtures=JSON.parse(fs.readFileSync(new URL('./fixtures.json',import.meta.url)));\nconst annualPrefix='tokuhara-payroll-annual-ledger-2026-tocchan-r';
 const akey=n=>annualPrefix+String(n).padStart(6,'0')+'-v1';
 const annualWrites=()=>writes.filter(k=>k.startsWith(annualPrefix));
 const currentAnnual=()=>JSON.parse(records.get(akey([...records.keys()].filter(k=>k.startsWith(annualPrefix)).length))).record;

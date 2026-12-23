@@ -69,12 +69,14 @@ export function validateDetailsTransition(record,next,sheet,{allowDetails=false,
   if(old&&amountsChanged)assert(changed,'内訳の再確認が必要です');
  }
 }
-export function attachPayrollDetails(report,records){
+export function attachPayrollDetails(report,records,detailStates=null){
  const people=report.people.map((p,i)=>({...p,rows:p.rows.map(r=>{
   if(r.status==='future')return r;
-  const month=Number(r.payMonth.slice(5)),source=records[(r.kind==='salary'?month:month-1)*2+i];
+  const month=Number(r.payMonth.slice(5)),index=(r.kind==='salary'?month:month-1)*2+i,source=records[index];
   try{
-   const detail=readDetails(source,r.sourceMonth)[r.kind];if(!detail)return r;
+   const detail=readDetails(source,r.sourceMonth)[r.kind];
+   if(detailStates){const state=detailStates[index]?.[r.kind];if(state==='invalid'||state==='stale')return {...r,payrollDetail:{state,record:null}};if(state!=='recorded')return r;}
+   if(!detail)return r;
    const state=detailsMatch(detail,source,r.kind)&&r.status!=='inconsistent'?'recorded':'stale';
    return {...r,payrollDetail:{state,record:detail}};
   }catch{return {...r,payrollDetail:{state:'invalid',record:null}};}

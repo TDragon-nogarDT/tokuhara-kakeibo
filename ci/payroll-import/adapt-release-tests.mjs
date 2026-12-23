@@ -12,6 +12,26 @@ export function adaptReleaseTests(root){
   }
   fs.writeFileSync(file,s);
  };
+ edit('check-personal-recurring',[
+  [String.raw`assert.equal([...html.matchAll(/\b__tkRecurringForMonth\(/g)].length,5);`,String.raw`assert.equal([...html.matchAll(/\b__tkRecurringForMonth\(/g)].length,7);`],
+  ["const marker='const finalRe=","const marker='let finalRe="],
+  ["// Hidden master rows",`// Test the candidate's exact root-save recurring snapshot function too.
+const rootMarker='recurringSnapshot:(data,month,person,next)=>';
+const rootStart=html.indexOf(rootMarker),rootEnd=html.indexOf(',beforePut',rootStart);
+assert(rootStart>=0&&rootEnd>rootStart&&html.indexOf(rootMarker,rootStart+1)===-1);
+const rootSnapshotExpr=html.slice(rootStart+'recurringSnapshot:'.length,rootEnd);
+const rootData={'tokuhara-master-v2':JSON.stringify(master)};
+function rootSnapshot(month,next,person='tocchan'){
+ const ctx=vm.createContext({recurringForMonth:select,eN:()=>current,rootData,month,next,person});
+ return JSON.parse(JSON.stringify(vm.runInContext('const __tkRecurringForMonth='+wrapper+';('+rootSnapshotExpr+')(rootData,month,person,next)',ctx)));
+}
+current='2026-12';
+for(const month of ['2026-11','2026-12','2027-01'])for(const next of [{},{_recurringSnapshot:snap},{_recurringSnapshot:[]}])assert.deepEqual(rootSnapshot(month,next),snapshot(month,next));
+assert.deepEqual(rootSnapshot('2027-02',{},'sae'),select(master,'sae','2027-02',null,current));
+current='2027-01';
+assert.deepEqual(rootSnapshot('2026-12',{_recurringSnapshot:snap}),snap);
+// Hidden master rows`]
+ ]);
  edit('check-finance',[["html.indexOf('function kde(',lifeStart)","html.indexOf('const TkAnnualTaxStore=',lifeStart)"]]);
  edit('check-month-close',[
   ["import {recurringForMonth}","import {mayLeavePayrollDraft} from '../payroll-feature.mjs';\nimport {recurringForMonth}"],

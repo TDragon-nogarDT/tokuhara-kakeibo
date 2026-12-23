@@ -23,7 +23,8 @@ node check-annual-ui.mjs ../.. "$tmp/sandbox.html" "$driver" "$chrome"
 node check-legacy-release-boundary.mjs ../..
 node check-annual-revision-ledger.mjs ../..
 node check-monthly-detail-ledger.mjs ../..
-version=v2026.12.23.PAYROLL-PDF-RC3
+node check-monthly-transport.mjs
+version=v2026.12.23.PAYROLL-PDF-RC4
 node build-release-candidate.mjs ../.. "$tmp/candidate" "$tmp/pdfjs-dist-6.5.438.tgz" "$tmp/esbuild-linux-x64-0.28.2.tgz" "$version"
 node "$tmp/candidate/ci/check-release-suite.mjs" source "$tmp/candidate"
 # Explicitly fictitious values, not recovered or real Firebase credentials.
@@ -31,6 +32,7 @@ STAGING_CLIENT_CONFIG='{"firebase":{"apiKey":"AIzaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 node "$tmp/candidate/ci/check-release-suite.mjs" staging "$tmp/stage/public"
 node check-release-sandbox-browser.mjs "$tmp/candidate" "$driver" "$chrome"
 node check-release-annual-ledger-browser.mjs "$tmp/candidate" "$tmp/stage/public" "$driver" "$chrome"
+node check-release-monthly-ledger-browser.mjs "$tmp/candidate" "$tmp/stage/public" "$driver" "$chrome"
 for test in check-expense-layout-browser check-integrated-ui-browser check-app-flow-browser; do
  node "$tmp/candidate/ci/$test.mjs" "$tmp/stage/public" "$driver" "$chrome"
 done

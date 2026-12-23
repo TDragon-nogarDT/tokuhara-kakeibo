@@ -1,6 +1,7 @@
 import {annualKey,parseAnnual,validateAnnual,people} from './annual-core.mjs';
+import {monthlyDetailStatus} from './monthly-detail-ledger.mjs';
 import {readAnnualLedger,planAnnualAppend} from './annual-revision-ledger.mjs';
-export function createAnnualStore({requireSession,readState,saveExpected,readMonth,buildReport,readLedgerRoot=null}){
+export function createAnnualStore({requireSession,readState,saveExpected,readMonth,buildReport,readLedgerRoot=null,useMonthlyLedger=false}){
  const requireUid=uid=>{if(!uid||requireSession(uid)!==uid)throw Error('ログイン状態が変わりました');};
  const readRoot=async uid=>{
   requireUid(uid);const data=await readLedgerRoot();requireUid(uid);
@@ -32,7 +33,8 @@ export function createAnnualStore({requireSession,readState,saveExpected,readMon
       if(data.offline)throw Error('offline');const v=JSON.parse(data.value);if(!v||typeof v!=='object'||Array.isArray(v))throw Error('invalid payroll');return v;
      })));
     }
-    return buildReport({year,currentMonth,records});
+    const detailStates=useMonthlyLedger&&root?await Promise.all(months.flatMap(m=>people.map(async p=>{try{return (await monthlyDetailStatus(await root,m,p)).states;}catch{return {salary:'invalid',bonus:'invalid'};}}))):null;
+    requireUid(uid);return buildReport({year,currentMonth,records,detailStates});
    })().then(value=>({value}),()=>({error:true}));
    const [annualResults,payrollResult]=await Promise.all([annual,payroll]);requireUid(uid);if(!isCurrent())throw Error("cancelled");
    return {annual:Object.fromEntries(people.map((p,i)=>[p,annualResults[i]])),payroll:payrollResult};
