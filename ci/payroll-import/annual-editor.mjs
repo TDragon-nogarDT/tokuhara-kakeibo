@@ -1,3 +1,4 @@
+import {createAnnualTrendPanel} from "./annual-trend.mjs";
 import {createIsolatedReader} from './isolated-client.mjs';
 import {people,amounts,formSlip,updateAnnual,summarizePayroll,compareAnnual,householdAnnual,annualPayment,makeReconciliation,reconciliationStatus,blankReconciliation} from './annual-core.mjs';
 const labels={
@@ -9,6 +10,7 @@ const coverageText=r=>!r?'取得できません':r.noEmploymentIncomeConfirmed?'
 const init=(s,n)=>({payerLabel:s?.payerLabel??(n===0?'現勤務先':''),adjustmentStatus:s?.adjustmentStatus??'unknown',overlap:s?.overlap??(n===0?'independent':'unknown'),includedBy:s?.includedBy??'',...Object.fromEntries(amounts.map(k=>[k,s?.[k]==null?'':String(s[k])]))});
 const normMoney=s=>{const n=s.normalize('NFKC').trim();return /^\d{1,3}(,\d{3})+$/.test(n)?n.replaceAll(',',''):n;};
 export function createAnnualTaxPanel(React,{jsx,jsxs},store,readerFactory=createIsolatedReader){
+ const AnnualTrend=createAnnualTrendPanel(React,{jsx,jsxs},store);
  return function AnnualTaxPanel({month,theme:h,currentMonth,uid,sessionCurrent,legacyPanel}){
   const maxYear=Number(currentMonth.slice(0,4));
   const [year,setYear]=React.useState(()=>Math.min(maxYear,Math.max(1900,Number(month.slice(0,4)))));
@@ -26,7 +28,7 @@ export function createAnnualTaxPanel(React,{jsx,jsxs},store,readerFactory=create
   React.useEffect(()=>{
    let active=true;setLoading(true);setLoaded(null);setUncertain(false);setNotice('');
    if(!current()){setLoading(false);setNotice('ログイン・オンライン接続を確認してください。');return;}
-   store.load(year,uid,currentMonth).then(v=>{if(active&&current())setLoaded(v);},()=>{if(active&&current())setNotice('年次情報の取得に失敗しました。更新してください。');}).finally(()=>{if(active&&current())setLoading(false);});
+   store.load(year,uid,currentMonth,()=>active&&current()).then(v=>{if(active&&current())setLoaded(v);},()=>{if(active&&current())setNotice('年次情報の取得に失敗しました。更新してください。');}).finally(()=>{if(active&&current())setLoading(false);});
    return()=>{active=false;};
   },[year,uid,currentMonth,refresh]);
   React.useEffect(()=>{
@@ -177,6 +179,7 @@ export function createAnnualTaxPanel(React,{jsx,jsxs},store,readerFactory=create
       ...record.slips.map(s=>jsx('details',{children:jsxs(React.Fragment,{children:[jsx('summary',{children:s.payerLabel+'の記載額'}),...amounts.slice(1).map(k=>line(labels[k],yen(s[k])))]})},s.id))
      ])
     ]}),
+    jsx(AnnualTrend,{year,person,uid,currentMonth,sessionCurrent,selected:loaded,theme:h},year+':'+uid+':'+currentMonth+':'+refresh),
     legacyPanel&&jsx('details',{children:jsxs(React.Fragment,{children:[jsx('summary',{children:'従来の年収・月別明細集計'}),legacyPanel(year)]})})
    ]})
   ]});

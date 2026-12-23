@@ -7,18 +7,22 @@ export function createAnnualStore({requireSession,readState,saveExpected,readMon
   return {raw,record:parseAnnual(raw,year,person)};
  };
  return {
-  async load(year,uid,currentMonth){
-   requireUid(uid);
+  async load(year,uid,currentMonth,isCurrent=()=>true){
+   requireUid(uid);if(!isCurrent())throw Error("cancelled");
    const annual=Promise.all(people.map(p=>read(year,p,uid).then(value=>({value}),()=>({error:true}))));
    const payroll=(async()=>{
     const months=Array.from({length:13},(_,i)=>i===12?String(year+1)+'-01':year+'-'+String(i+1).padStart(2,'0'));
-    const records=await Promise.all(months.flatMap(m=>people.map(async p=>{
-     requireUid(uid);const data=await readMonth('personal_'+m+'_'+p);requireUid(uid);if(!data)return null;
-     if(data.offline)throw Error('offline');const v=JSON.parse(data.value);if(!v||typeof v!=='object'||Array.isArray(v))throw Error('invalid payroll');return v;
-    })));
+    const keys=months.flatMap(m=>people.map(p=>'personal_'+m+'_'+p)),records=[];
+    for(let i=0;i<keys.length;i+=4){
+     requireUid(uid);if(!isCurrent())throw Error('cancelled');
+     records.push(...await Promise.all(keys.slice(i,i+4).map(async key=>{
+      requireUid(uid);const data=await readMonth(key);requireUid(uid);if(!data)return null;
+      if(data.offline)throw Error('offline');const v=JSON.parse(data.value);if(!v||typeof v!=='object'||Array.isArray(v))throw Error('invalid payroll');return v;
+     })));
+    }
     return buildReport({year,currentMonth,records});
    })().then(value=>({value}),()=>({error:true}));
-   const [annualResults,payrollResult]=await Promise.all([annual,payroll]);requireUid(uid);
+   const [annualResults,payrollResult]=await Promise.all([annual,payroll]);requireUid(uid);if(!isCurrent())throw Error("cancelled");
    return {annual:Object.fromEntries(people.map((p,i)=>[p,annualResults[i]])),payroll:payrollResult};
   },
   async save(year,person,uid,expectedRaw,next){

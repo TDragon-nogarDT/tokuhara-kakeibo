@@ -1,0 +1,33 @@
+// Shared annual schema used by JSON backup, encrypted backups and restore preview.
+import {parseAnnual,people} from './annual-core.mjs';
+const prefix='tokuhara-income-tax-';
+export function isAnnualKey(key){return typeof key==='string'&&key.startsWith(prefix);}
+export function validateAnnualEntry(key,raw){
+ if(!isAnnualKey(key))return null;
+ const m=/^tokuhara-income-tax-(\d{4})-(tocchan|sae)-v1$/.exec(key);
+ if(!m||typeof raw!=='string')throw Error('源泉徴収票の保存キーまたは形式が不正です');
+ try{const r=parseAnnual(raw,Number(m[1]),m[2]);if(r.revision<1)throw Error("revision");return r;}catch{throw Error('源泉徴収票の年・人物・保存形式が不正です: '+key);}
+}
+function entries(data){
+ return Object.keys(data).filter(isAnnualKey).sort().map(key=>[key,data[key],validateAnnualEntry(key,data[key])]);
+}
+// Expose counts and revisions only. Do not add amounts, file names, or source
+// document data to logs, restore metadata, or the on-screen summary.
+export async function annualRestoreReview(current,incoming,sessionUid,subtle=globalThis.crypto?.subtle){
+ if(!sessionUid||!subtle)throw Error('年次データの復元確認を実行できません');
+ const before=entries(current),after=entries(incoming),byKey=new Map(before.map(e=>[e[0],e]));
+ const afterKeys=new Set(after.map(e=>e[0]));
+ for(const [key] of before)if(!afterKeys.has(key))throw Error('バックアップに既存の源泉徴収票の記録がありません。現在の記録を失わないため復元を中止しました: '+key);
+ const rows=after.map(([key,raw,r])=>{
+  const prior=byKey.get(key);return {year:r.year,person:r.person,beforeRevision:prior?.[2].revision??null,afterRevision:r.revision,
+   beforeSlips:prior?.[2].slips.length??0,afterSlips:r.slips.length,changed:prior?.[1]!==raw,rollback:!!prior&&r.revision<prior[2].revision};
+ });
+ rows.sort((a,b)=>b.year-a.year||people.indexOf(a.person)-people.indexOf(b.person));
+ const hash=await subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([sessionUid,before.map(([k,r])=>[k,r]),Object.entries(incoming).sort(([a],[b])=>a<b?-1:a>b?1:0)])));
+ const token=Array.from(new Uint8Array(hash)).map(x=>x.toString(16).padStart(2,'0')).join('');
+ return {token,summary:{records:rows.length,slips:rows.reduce((n,r)=>n+r.afterSlips,0),changed:rows.filter(r=>r.changed).length,rollback:rows.filter(r=>r.rollback).length,rows}};
+}
+export function requireAnnualPreview(review,expectedToken){
+ if(typeof expectedToken!=='string'||!(/^[a-f0-9]{64}$/.test(expectedToken))||review.token!==expectedToken)
+  throw Error('源泉徴収票の復元確認後にデータまたは認証が変わりました。復元テストをやり直してください。');
+}
