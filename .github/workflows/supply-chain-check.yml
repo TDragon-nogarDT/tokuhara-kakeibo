@@ -99,6 +99,13 @@ jobs:
       - name: Install pinned isolated browser driver
         run: npm install --prefix "$RUNNER_TEMP/release-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
 
+      - name: Test isolated payroll PDF reader (synthetic files, no credentials)
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          CHROME="$(command -v google-chrome || command -v chromium)"
+          bash ci/payroll-import/run-isolated-tests.sh "$RUNNER_TEMP/release-browser/node_modules/playwright-core/index.mjs" "$CHROME"
+
       - name: Test current staging login, PWA cache and offline recovery in Chromium
         timeout-minutes: 5
         run: |

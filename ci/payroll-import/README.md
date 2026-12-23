@@ -29,3 +29,21 @@ timeout 45 node ci/payroll-import/check-pdf.mjs "$tmp/package"
 3. 年次源泉票の登録・照合・表示、任意控除内訳の保存、バックアップ/復元と旧版互換を実装。詳細設計で定めた安全性を満たさない機能は有効にしない。
 4. 48項目の受入試験と既存一式を合格させ、検証環境へ公開。家庭の実データに触れない。
 5. 実機確認後、既存の本番公開承認・復旧手順で進める。
+
+## 第2工程: ブラウザ隔離・通信遮断（開発専用）
+2026-12-23。実際の家計データは使用せず。アプリの公開ファイル、CSP、Firebase、Service Worker、保存・復元は変更していない。
+
+- `build-isolated.mjs`: PDF.js 6.5.438 と Linux x64 用 esbuild 0.28.2 の tarball SHA-512 を照合してから展開・実行。CMap・標準フォントを固定読取専用資産として同梱。PDF.js/同梱 CMap・フォントのライセンスを含む。外部CDNなし。4.3MB程度のHTMLをオンデマンド生成（未配信）。生成物はCIの一時フォルダにのみ存在。依存の更新時は再レビュー、ライセンス、脆弱性確認を必須にする。
+- `sandbox-shell.mjs`: 同一サイト配下の専用HTMLを `sandbox="allow-scripts"`（allow-same-origin なし）で開く前提。opaque origin（不透明なオリジン）でない場合は何も受け付けない。固定の script ハッシュ＋ blob のみを許可、`connect-src 'none'` 等。アプリ本体のCSPは変更不要。PDFデータは専用MessagePortで渡す。一度限りの専用 Worker（別スレッド）を終了して破棄する。モジュールWorkerは不透明オリジンのChromeで起動できなかったため、固定バンドルの classic Worker に変更。実際のPDFパースはワーカー内で実行される。
+- `isolated-worker.mjs`: 1ページ・10MB・5000文字項目・120000文字の上限。PDF.jsの埋込スクリプトや描画・外部転送を呼ばない。パスワード要求・暗号化・読取権限制限等を拒否。CMap・標準フォントは内蔵データのみ、WASM無効。原文やファイル名を戻さない。既存方式の狭い水平ラベル対応は維持。
+- `isolated-client.mjs`: 同一サイトの固定URL以外を使わない。候補の型・許可キーを再検証し、自由文字や余分な値を取り込まない。専用チャネル・15秒の締切、取消・再読込みを区別し、古い非同期応答は破棄。ファイル名の読取も、クラウド保存も実施しない。**今後フォームへ接続する際、年・人・会員・ログイン・画面・対象月等の切替すべてで cancel() を呼ぶこと。**
+- `security-probe-worker.mjs`: 検証専用の別ビルド。架空マーカーの通信、IndexedDB、Cache Storage、eval/Function、外部importの遮断を試験する。公開物に含めない。
+- `check-isolated-browser.mjs`: 隔離ブラウザで3種の実PDF（架空）を読み取り、別種、空書類、暗号化、複数ページ、埋込JavaScript、古い応答、時間超過等の拒否や不干渉を確認。iframeを破棄。古いファイルの参照を保持しない。ローカル Chromium 158 で試験成功。`run-isolated-tests.sh` は完全再生成とSHA比較・ブラウザ試験を実行し、CIにも追加する。ブラウザの仕組みと組み合わせた多層防御であり、未知の脆弱性やメモリの完全消去を保証しない。
+
+再現コマンド（Linux x64・Node 24・Chromium、Playwrightドライバは既存CI準拠）:
+```sh
+node ci/payroll-import/check-isolated-client.mjs
+bash ci/payroll-import/run-isolated-tests.sh /絶対パス/playwright-core/index.mjs /絶対パス/chrome
+```
+
+**公開までの残課題**: 上記は隔離したローカルHTTPS相当（ループバックHTTP）での検証。Firebase Hosting配信時のヘッダ・CSP・Service Workerの完全性を実際の公開候補の資産に結合し、既存CSPを緩和せずオンデマンド配信・オフライン・旧キャッシュを試験する。モバイル端末の対応・性能、複数列/分割欄の抽出、フォームへの接続・全ルートのキャンセル、月次/年次保存とバックアップ/復元は未実装。プレビュー選択のみで実家計データを送信しない状態が確認できるまで本番へ公開しない。実物のPDF送付は不要。
