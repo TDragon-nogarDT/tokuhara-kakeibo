@@ -124,3 +124,6 @@ bash ci/payroll-import/run-isolated-tests.sh /絶対パス/playwright-core/index
 
 ### 第15工程 — 既存保存・復元の同期世代保護（開発専用）
 - ローカルのRC6ガード版を生成。公式Firebase Emulatorの64項目を確認。詳細は `write-boundary-design.md`。未完成のガード版は公開せず、従来の候補と区別する。実ルール・家計データの変更なし。
+
+### 第16工程 — 履歴照合（開発専用RC7）
+- 年次・月次の履歴を別領域の追記専用SHA-256索引で照合する。金額の二重保存なし。索引欠落・改変時は年次・月次内訳処理、バックアップ・復元を中止する。詳細・限界・移行条件は `write-boundary-design.md`。合成試験に合格し、実Firebase Emulatorの追加CIで検証する。実環境の変更なし。

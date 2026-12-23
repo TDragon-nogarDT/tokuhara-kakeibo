@@ -5,6 +5,8 @@ on:
     paths:
       - 'ci/payroll-import/rules-emulator/**'
       - 'ci/payroll-import/write-epoch-prototype.mjs'
+      - 'ci/payroll-import/history-anchors.mjs'
+      - 'ci/payroll-import/check-history-anchors.mjs'
       - 'ci/payroll-import/epoch-leaf-transport.mjs'
       - 'ci/payroll-import/integrate-epoch-leaves.mjs'
       - 'ci/payroll-import/integrate-epoch-roots.mjs'
@@ -37,4 +39,5 @@ jobs:
       - name: Test actual Auth and RTDB rules locally, no deployment
         working-directory: ci/payroll-import/rules-emulator
         run: |
+          node ../check-history-anchors.mjs
           "$RUNNER_TEMP/tk-firebase-cli/node_modules/.bin/firebase" emulators:exec --project demo-tk-write-boundary --only auth,database --config firebase.json 'node check-rules.mjs'

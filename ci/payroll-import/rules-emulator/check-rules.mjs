@@ -10,6 +10,9 @@ import {integrateEpochRoots,integrateEpochNativeBackup} from '../integrate-epoch
 import {integrateBackupTransport,integrateBackupIntegrity} from '../integrate-annual-backup.mjs';
 import {createDetail,detailDraft} from '../payroll-details.mjs';
 import {monthlyDetailStatus} from '../monthly-detail-ledger.mjs';
+import {HISTORY_ANCHORS} from '../history-anchors.mjs';
+import {emptyAnnual,updateAnnual,formSlip,amounts} from '../annual-core.mjs';
+import {readAnnualLedger,planAnnualAppend} from '../annual-revision-ledger.mjs';
 import {WRITE_EPOCH as k, epochRulePredicate, prepareEpochWrite} from '../write-epoch-prototype.mjs';
 const project = 'demo-tk-write-boundary';
 const db = 'http://127.0.0.1:19000';
@@ -17,6 +20,7 @@ const auth = 'http://127.0.0.1:19099';
 const hh = 'households/tokuhara_family_v1';
 const data = hh+'/data';
 const archive = hh+'/payroll_archive_v1';
+const index=hh+'/'+HISTORY_ANCHORS;
 const master = 'tokuhara-master-v2';
 const month = 'test_month';
 const other = 'test_unrelated';
@@ -62,8 +66,18 @@ await denied('baseline unauthenticated read rejected',request(data));
 const epochPath="root.child('households').child('tokuhara_family_v1').child('data').child('_write_epoch_v1')";
 const prospective="newData.parent().parent().child('data').child('_write_epoch_v1')";
 const archiveWrite=`${allowed} && !data.exists() && newData.exists() && newData.hasChildren(['generation','payload']) && ${epochPath}.isNumber() && newData.child('generation').isNumber() && newData.child('generation').val() === ${epochPath}.val() + 1 && ${prospective}.val() === newData.child('generation').val()`;
+const oldData="root.child('households').child('tokuhara_family_v1').child('data')";
+const newData="newData.parent().parent().child('data')";
+const anchorWrite=`${allowed} && !data.exists() && newData.exists() && newData.hasChildren(['generation','digest']) && ${epochPath}.isNumber() && newData.child('generation').isNumber() && newData.child('generation').val() === ${epochPath}.val() + 1 && ${prospective}.val() === newData.child('generation').val() && !${oldData}.child($entry).exists() && ${newData}.child($entry).isString() && $entry.matches(/^tokuhara-payroll-(annual|detail)-ledger-[A-Za-z0-9-]+$/)`;
 const candidate={households:{tokuhara_family_v1:{
  data:{'.read':allowed,'.write':`${allowed} && ${epochRulePredicate()}`},
+ [HISTORY_ANCHORS]:{'.read':allowed,'$entry':{
+  '.write':anchorWrite,
+  generation:{'.validate':'newData.isNumber()'},
+  digest:{'.validate':"newData.isString() && newData.val().matches(/^[a-f0-9]{64}$/)"},
+  '$other':{'.validate':false}
+ }},
+
  payroll_archive_v1:{'.read':allowed,'$entry':{
   '.write':archiveWrite,
   generation:{'.validate':'newData.isNumber()'},
@@ -188,7 +202,7 @@ try{
  const modules=integrateEpochRoots(
   await fs.readFile(new URL('../monthly-detail-transport.mjs',import.meta.url),'utf8'),
   integrateBackupTransport(await fs.readFile(path.join(base,'backup-transport.mjs'),'utf8')),
-  {modulePath:new URL('../write-epoch-prototype.mjs',import.meta.url).href});
+  {modulePath:new URL('../write-epoch-prototype.mjs',import.meta.url).href,anchorPath:new URL('../history-anchors.mjs',import.meta.url).href});
  await Promise.all(Object.entries(modules).map(([n,src])=>fs.writeFile(path.join(dir,n+'.mjs'),resolvePayrollImports(src))));
  await fs.writeFile(path.join(dir,'integrity.mjs'),resolvePayrollImports(integrateBackupIntegrity(await fs.readFile(path.join(base,'backup-integrity.mjs'),'utf8'))));
  await fs.writeFile(path.join(dir,'native.mjs'),integrateEpochNativeBackup(await fs.readFile(path.join(base,'ci/backup-generation.mjs'),'utf8')));
@@ -202,8 +216,8 @@ try{
  await ok('seed valid synthetic root for integration',admin(data,fixture2));
  let rootPuts=0,race=false,lost=false;
  const rootRequest=async(url,opts)=>{
-  if(opts.method==='PUT'){
-   rootPuts++;assert(opts.headers['if-match']);
+  if(opts.method==='PUT'||opts.method==='PATCH'){
+   rootPuts++;if(opts.method==='PUT')assert(opts.headers['if-match']);else assert.equal(opts.headers['if-match'],undefined);
    if(race){race=false;const now=(await read(data)).value;await ok('concurrent synthetic month lock',write(data,{[k]:now[k]+1,[lock]:'["2026-12"]'},user.idToken,'PATCH'));}
    const res=await actualRequest(url,opts);if(lost){lost=false;throw Error('lost acknowledgement');}return res;
   }
@@ -225,7 +239,8 @@ try{
  checks++;console.log('PASS guarded monthly detail and history atomic root readback');
  const snapshot=await exportBackupSnapshot({},rootDeps);
  assert(!Object.hasOwn(snapshot,k));assert(!Object.hasOwn(snapshot,'_diagnostic_ping_v1'));
- const native=nativeHousehold(Buffer.from(JSON.stringify({households:{tokuhara_family_v1:{data:live}}})),{capturedAt:'2026-12-24T06:00:00.000Z',validate});
+ const historyIndex=(await read(index)).value;
+ const native=nativeHousehold(Buffer.from(JSON.stringify({households:{tokuhara_family_v1:{data:live,[HISTORY_ANCHORS]:historyIndex}}})),{capturedAt:'2026-12-24T06:00:00.000Z',validate});
  assert(!Object.hasOwn(native,k));assert(!Object.hasOwn(native,'_diagnostic_ping_v1'));
  checks++;console.log('PASS browser and native backup exclude operation metadata');
  let pre=null,clears=0;
@@ -248,6 +263,53 @@ try{
  await assert.rejects(restoreBackupAtomically({...snapshot,[lock]:'[]'},{...restoreDeps,tkPrepareRestoreBackup:b=>prepareRestoreBackup(b,{...rootDeps,expectedAnnualPreview:beforeRestore.annualReview.token})}),/中断/);
  assert.equal(rootPuts,beforeLost+1);assert.equal((await read(data)).value[k],24);
  checks++;console.log('PASS lost root acknowledgement never retries');
+
+ // Actual annual append uses the existing leaf save operation, redirected to
+ // one household PATCH containing the new revision + new immutable digest.
+ const annualYear=2026,annualPerson='tocchan',now='2026-12-24T01:00:00.000Z';
+ const first=updateAnnual(emptyAnnual(annualYear,annualPerson),{type:'upsert',slip:formSlip({...Object.fromEntries(amounts.map(n=>[n,''])),payment:'6000000',payerLabel:'架空勤務先',adjustmentStatus:'unknown',overlap:'independent'},{id:'00000000-0000-4000-8000-000000000001',now})},now);
+ const annual=planAnnualAppend(await readAnnualLedger((await read(data)).value,annualYear,annualPerson),first,annualYear,annualPerson);
+ baselines.set(annual.key,null);
+ await saveCloudRecord(annual.key,annual.raw,{},common);
+ live=(await read(data)).value;assert.equal(live[k],25);assert.equal(live[annual.key],annual.raw);
+ const anchor=(await read(index+'/'+annual.key)).value;
+ assert.equal(anchor.generation,25);assert.match(anchor.digest,/^[a-f0-9]{64}$/);
+ assert.deepEqual(Object.keys(anchor).sort(),['digest','generation']);assert.equal(JSON.stringify(anchor).includes('6000000'),false);
+ await exportBackupSnapshot({},rootDeps);
+ checks++;console.log('PASS annual leaf and immutable checksum atomic append, verified export');
+ await denied('immutable digest overwrite',write(index+'/'+annual.key,{...anchor,digest:'a'.repeat(64)}));
+ await denied('immutable digest delete',write(index+'/'+annual.key,undefined,user.idToken,'DELETE'));
+ await denied('immutable index delete',write(index,undefined,user.idToken,'DELETE'));
+ await denied('unrelated UID digest read',read(index,stranger.idToken));
+ await denied('unauthenticated digest read',request(index));
+ const beforeExisting=patches;await assert.rejects(saveCloudRecord(annual.key,annual.raw,{},common));
+ assert.equal(patches,beforeExisting);
+ checks++;console.log('PASS existing annual history cannot be individually overwritten by guarded client');
+ // Backup adding new history must write matching anchors in the same commit.
+ const second=updateAnnual(first,{type:'coverage',coverage:'all'},now);
+ const append=planAnnualAppend(await readAnnualLedger(live,annualYear,annualPerson),second,annualYear,annualPerson);
+ const exportNow=await exportBackupSnapshot({},rootDeps);
+ const addBackup={...exportNow,[append.key]:append.raw};
+ const addPlan=await prepareRestoreBackup(addBackup,rootDeps);
+ await restoreBackupAtomically(addBackup,{...restoreDeps,tkPrepareRestoreBackup:b=>prepareRestoreBackup(b,{...rootDeps,expectedAnnualPreview:addPlan.annualReview.token})});
+ live=(await read(data)).value;assert.equal(live[k],26);assert.equal((await read(index+'/'+append.key)).value.generation,26);
+ await exportBackupSnapshot({},rootDeps);
+ checks++;console.log('PASS restore appends new history and matching digest atomically');
+ // The generation barrier alone cannot stop a permitted client deliberately
+ // removing the latest data revision. The immutable index must detect it.
+ await ok('simulate authorized history deletion',write(data,{[k]:27,[append.key]:null},user.idToken,'PATCH'));
+ await assert.rejects(exportBackupSnapshot({},rootDeps),/欠落/);
+ await assert.rejects(getGuard(),/欠落/);
+ await assert.rejects(prepareRestoreBackup(addBackup,rootDeps),/欠落/);
+ assert.deepEqual((await read(index+'/'+append.key)).value.generation,26);
+ checks++;console.log('PASS terminal history deletion detected; no silent truncation or restoration');
+ await ok('admin recovery for synthetic test only',admin(data,{...live,[k]:27}));
+ const validLive=(await read(data)).value;
+ const altered=JSON.stringify({...JSON.parse(append.raw),record:{...JSON.parse(append.raw).record,coverage:'partial'}});
+ await ok('simulate authorized history rewrite',write(data,{[k]:28,[append.key]:altered},user.idToken,'PATCH'));
+ await assert.rejects(exportBackupSnapshot({},rootDeps),/照合値/);
+ checks++;console.log('PASS terminal history rewrite detected');
+ await ok('admin recovery for synthetic test only',admin(data,{...validLive,[k]:28}));
  const missing={...(await read(data)).value};delete missing[k];await ok('remove synthetic root generation',admin(data,missing));
  const beforeMissing=rootPuts;
  await assert.rejects(getGuard(),/未初期化/);

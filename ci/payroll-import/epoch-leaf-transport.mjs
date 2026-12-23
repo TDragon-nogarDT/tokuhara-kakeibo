@@ -1,6 +1,7 @@
 // Shared guarded transport. Invoke only in a release explicitly matched to
 // generation-enforcing Firebase Rules. Never fall back to an unguarded write.
 import {WRITE_EPOCH} from './write-epoch-prototype.mjs';
+import {isHistoryKey,putAnchoredAnnualLeaf} from './history-anchors.mjs';
 function paths(leafUrl){
  const url=new URL(leafUrl);
  const match=url.pathname.match(/^(.*\/data)\/([^/]+)\.json$/);
@@ -31,6 +32,7 @@ export async function guardedLeafRead(url,options,{request,checkSession}){
 export async function guardedLeafPut(state,nextRaw,{request,checkSession}){
  if(!valid(state.epoch)||!state.etag||!state.appCheck||typeof nextRaw!=='string')throw Error('保存の前提条件を確認できません');
  const {root,key}=paths(state.url);
+ if(isHistoryKey(key))return putAnchoredAnnualLeaf(root,key,state,nextRaw,{request,checkSession});
  checkSession();
  // Rules enforce exact +1 atomically. PATCH deliberately does NOT use an
  // If-Match header (unsupported by RTDB); stale generation is denied.

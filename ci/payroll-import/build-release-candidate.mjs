@@ -72,7 +72,7 @@ try{
  if(guarded){
   const rootModules=integrateEpochRoots(fs.readFileSync(path.join(assetDir,'monthly-detail-transport.mjs'),'utf8'),backupTransport);
   fs.writeFileSync(path.join(assetDir,'monthly-detail-transport.mjs'),rootModules.monthly);
-  backupTransport=rootModules.backup.replace('from "./write-epoch-prototype.mjs"','from "./payroll-import/write-epoch-prototype.mjs"');
+  backupTransport=rootModules.backup.replace('from "./write-epoch-prototype.mjs"','from "./payroll-import/write-epoch-prototype.mjs"').replace('from "./history-anchors.mjs"','from "./payroll-import/history-anchors.mjs"');
   const leaves=integrateEpochLeaves(read('cloud-read.mjs'),read('cloud-save.mjs'),read('month-cas.mjs'),{modulePath:'./payroll-feature.mjs'});
   for(const [name,source] of Object.entries({'cloud-read.mjs':leaves.read,'cloud-save.mjs':leaves.save,'month-cas.mjs':leaves.month}))write(name,source);
   write('ci/backup-generation.mjs',integrateEpochNativeBackup(read('ci/backup-generation.mjs')));
@@ -88,6 +88,7 @@ try{
  if(guarded){
   exports['epoch-leaf-transport']=['guardedLeafRead','guardedLeafPut'];
   exports['write-epoch-prototype']=['prepareEpochWrite','requireWriteEpoch','householdData'];
+  exports['history-anchors']=['verifyHistoryRoot','planAnchoredRoot','putAnchoredRoot'];
  }
  fs.writeFileSync(path.join(assetDir,'entry.mjs'),Object.entries(exports).map(([m,n])=>'export {'+n.join(',')+'} from "./'+m+'.mjs";').join('\n'));
  const esDir=path.join(assetDir,'esbuild');fs.mkdirSync(esDir);
