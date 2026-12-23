@@ -32,6 +32,15 @@ try{
    const openEditor=()=>page.getByRole('button',{name:/使う月の収入を(修正|入力)/}).click();
    const editor=page.getByRole('region',{name:'収入入力'});
    const review=page.getByRole('region',{name:'PDF読み取り候補'});
+   const confirmPdf=async()=>{
+    const overwrite=review.getByLabel('差がある入力済み金額をPDF候補に置き換える',{exact:true});
+    if(await overwrite.count()){
+     assert(await review.getByRole('button',{name:'候補を入力欄に反映'}).isDisabled(),'existing amount cannot be silently replaced');
+     assert(await review.getByLabel('PDF原本を確認',{exact:true}).isDisabled());
+     await overwrite.check();
+    }
+    await review.getByLabel('PDF原本を確認',{exact:true}).check();
+   };
    const pdf=(kind,key)=>editor.getByLabel(kind+'PDFファイル',{exact:true}).setInputFiles({name:'synthetic.pdf',mimeType:'application/pdf',buffer:Buffer.from(payrollFixtures[key],'base64')});
    await openEditor();await editor.waitFor();
    assert.equal(await editor.getByLabel('給与・手取り',{exact:true}).inputValue(),'120000');
@@ -42,7 +51,7 @@ try{
    await pdf('賞与','bonus');await review.waitFor();
    // The parser recognizes the exact source month; mismatches cannot apply.
    assert.equal(await review.getByLabel('PDFの支給月').inputValue(),'2026-12');
-   await review.getByRole('checkbox').check();
+   await confirmPdf();
    await review.getByRole('button',{name:'候補を入力欄に反映'}).click();
    assert.equal(await editor.getByLabel('賞与・手取り',{exact:true}).inputValue(),'800000');
    assert.equal(await editor.getByLabel('賞与・額面（任意）',{exact:true}).inputValue(),'1000000');
@@ -62,16 +71,21 @@ try{
    await pdf('賞与','bonus');await review.waitFor();
    page.once('dialog',d=>d.accept());await navigate(page,'ホーム');await editor.waitFor({state:'hidden'});
    await navigate(page,'個人費');await openEditor();
-   await pdf('給与','salaryUnknownDate');await review.waitFor();assert(await review.getByRole('button',{name:'候補を入力欄に反映'}).isDisabled());await review.getByLabel('PDFの支給月').fill('2026-11');await review.getByRole('checkbox').check();await review.getByRole('button',{name:'候補を入力欄に反映'}).click();
+   await pdf('給与','salaryUnknownDate');await review.waitFor();assert(await review.getByRole('button',{name:'候補を入力欄に反映'}).isDisabled());await review.getByLabel('PDFの支給月').fill('2026-11');await confirmPdf();await review.getByRole('button',{name:'候補を入力欄に反映'}).click();
    assert.equal(await editor.getByLabel('給与・手取り',{exact:true}).inputValue(),'385000');
    page.once('dialog',d=>d.accept());await editor.getByRole('button',{name:'取消',exact:true}).click();await openEditor();
    await pdf('給与','salaryPriorPartial');await review.waitFor();await review.getByText('候補なし（入力欄を維持）',{exact:true}).waitFor();
-   await review.getByRole('checkbox').check();await review.getByRole('button',{name:'候補を入力欄に反映'}).click();
+   await confirmPdf();await review.getByRole('button',{name:'候補を入力欄に反映'}).click();
    assert.equal(await editor.getByLabel('給与・手取り',{exact:true}).inputValue(),'125000');
    assert.equal(await editor.getByLabel('給与・額面（任意）',{exact:true}).inputValue(),'150000');
+   await pdf('給与','salaryPriorPartial');await review.waitFor();
+   assert.equal(await review.getByLabel('差がある入力済み金額をPDF候補に置き換える',{exact:true}).count(),0);
+   await confirmPdf();await review.getByRole('button',{name:'候補を入力欄に反映'}).click();
+   await editor.getByText('読み取れた金額は入力欄と一致しています。変更はありません。',{exact:true}).waitFor();
+   assert.equal(writes.length,0,'repeat PDF must not write');
    await pdf('賞与','bonus');await review.waitFor();
    await page.getByRole('button',{name:'テーマ切替',exact:true}).first().click();
-   await review.getByRole('checkbox').check();await review.getByRole('button',{name:'候補を入力欄に反映'}).click();
+   await confirmPdf();await review.getByRole('button',{name:'候補を入力欄に反映'}).click();
    const bs=editor.getByRole('region',{name:'賞与の入力'});
    const fold=bs.getByRole('button',{name:'税金・控除の内訳（任意）'});
    if(await fold.getAttribute('aria-expanded')!=='true')await fold.click();
