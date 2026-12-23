@@ -11,8 +11,13 @@ const read=name=>fs.readFileSync(path.join(root,name),'utf8'),mod=async name=>im
 try{
  fs.mkdirSync(path.join(temp,'payroll-import'));
  for(const name of ['annual-core.mjs','annual-backup.mjs','payroll-details.mjs','core.mjs'])fs.copyFileSync(path.join(here,name),path.join(temp,'payroll-import',name));
- fs.writeFileSync(path.join(temp,'backup-integrity.mjs'),integrateBackupIntegrity(read('backup-integrity.mjs')));
- fs.writeFileSync(path.join(temp,'backup-transport.mjs'),integrateBackupTransport(read('backup-transport.mjs')));
+ const integrated=process.argv.includes('--integrated');
+ if(integrated){
+  for(const file of ['backup-integrity.mjs','backup-transport.mjs','payroll-feature.mjs'])fs.copyFileSync(path.join(root,file),path.join(temp,file));
+ }else{
+  fs.writeFileSync(path.join(temp,'backup-integrity.mjs'),integrateBackupIntegrity(read('backup-integrity.mjs')));
+  fs.writeFileSync(path.join(temp,'backup-transport.mjs'),integrateBackupTransport(read('backup-transport.mjs')));
+ }
  fs.copyFileSync(path.join(root,'onesync-crypto.mjs'),path.join(temp,'onesync-crypto.mjs'));
  const {tkValidateBackupData,tkRestoreDeepEqual}=await mod('backup-integrity.mjs');
  const {exportBackupSnapshot,prepareRestoreBackup,restoreBackupAtomically}=await mod('backup-transport.mjs');
