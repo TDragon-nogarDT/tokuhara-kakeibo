@@ -16,3 +16,4 @@ node build-isolated.mjs "$tmp/pdfjs-dist-6.5.438.tgz" "$tmp/esbuild-linux-x64-0.
 node check-isolated-browser.mjs "$tmp/sandbox.html" "$driver" "$chrome" "$tmp/probe.html"
 
 node check-monthly-ui.mjs ../.. "$tmp/sandbox.html" "$driver" "$chrome"
+node check-annual-ui.mjs ../.. "$tmp/sandbox.html" "$driver" "$chrome"
