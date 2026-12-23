@@ -5,6 +5,11 @@ on:
     paths:
       - 'ci/payroll-import/rules-emulator/**'
       - 'ci/payroll-import/write-epoch-prototype.mjs'
+      - 'ci/payroll-import/epoch-leaf-transport.mjs'
+      - 'ci/payroll-import/integrate-epoch-leaves.mjs'
+      - 'cloud-read.mjs'
+      - 'cloud-save.mjs'
+      - 'month-cas.mjs'
       - '.github/workflows/payroll-rules-emulator.yml'
 permissions:
   contents: read

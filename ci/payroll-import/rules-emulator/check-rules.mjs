@@ -1,6 +1,11 @@
 // Integration test ONLY. The project and endpoints are deliberately hard-coded
 // to a demo namespace and loopback. Never use a real UID, token or backup.
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {integrateEpochLeaves} from '../integrate-epoch-leaves.mjs';
 import {WRITE_EPOCH as k, epochRulePredicate, prepareEpochWrite} from '../write-epoch-prototype.mjs';
 const project = 'demo-tk-write-boundary';
 const db = 'http://127.0.0.1:19000';
@@ -131,4 +136,46 @@ assert.deepEqual((await read(archive+'/rev-sparse')).value,rec(8,'record sparse'
 await denied('stale sparse archive append rejects both changes',write(hh,{['data/'+k]:8,['data/'+month]:'stale archive',['payroll_archive_v1/rev-stale']:rec(8,'stale')},user.idToken,'PATCH'));
 assert.equal((await read(archive+'/rev-stale')).value,null);
 assert.equal((await read(data)).value[month],'sparse archive');
+// Exercise the actual app's cloud and month transports, generated from
+// reviewed source anchors. Test endpoints are restricted to the demo DB.
+const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tk-epoch-leaves-'));
+try{
+ const base=process.env.TK_EPOCH_TEST_BASE||fileURLToPath(new URL('../../../',import.meta.url));
+ const names=['cloud-read.mjs','cloud-save.mjs','month-cas.mjs'];
+ const transformed=integrateEpochLeaves(...await Promise.all(names.map(n=>fs.readFile(path.join(base,n),'utf8'))),{modulePath:new URL('../epoch-leaf-transport.mjs',import.meta.url).href});
+ await Promise.all(Object.entries(transformed).map(([name,source])=>fs.writeFile(path.join(dir,name+'.mjs'),source)));
+ const {readCloudState}=await import(pathToFileURL(path.join(dir,'read.mjs')));
+ const {saveCloudRecord}=await import(pathToFileURL(path.join(dir,'save.mjs')));
+ const {readMonthCasState,putMonthCasState}=await import(pathToFileURL(path.join(dir,'month.mjs')));
+ const leafUrl=(key,token)=>db+'/'+data+'/'+key+'.json?ns='+project+'-default-rtdb&auth='+encodeURIComponent(token);
+ let active=true,patches=0;
+ const actualRequest=async(url,opts)=>{
+  assert.equal(new URL(url).origin,db);
+  assert.equal(new URL(url).searchParams.get('ns'),project+'-default-rtdb');
+  if(opts.method==='PATCH'){patches++;assert.equal(opts.headers['if-match'],undefined);}
+  assert.equal(opts.headers['X-Firebase-AppCheck'],'synthetic-app-check');
+  return fetch(url,{...opts,signal:AbortSignal.timeout(20000)});
+ };
+ const requireSession=()=>{if(!active)throw Error('session ended');return user.localId;};
+ const deps={tkRequireReadSession:requireSession,isOffline:()=>false,getAuthTok:async()=>user.idToken,getAppCheckTok:async()=>'synthetic-app-check',tkCloudPathUrl:leafUrl,monthUrl:(m,t)=>leafUrl('tokuhara-month-'+m,t),request:actualRequest};
+ const readState=key=>readCloudState(key,deps),readMonth=m=>readMonthCasState(m,deps);
+ const baselines=new Map([[other,'keep']]),cache=[];
+ const common={tkRequireReadSession:requireSession,tkWriteBaselineKey:v=>v,tkCloudBaselines:baselines,tkCloudGetState:readState,request:actualRequest,tokLocalCacheKey:v=>v,writeCache:(...args)=>cache.push(args)};
+ const result=await saveCloudRecord(other,'general-save',{},common);
+ assert.equal(result.fbOk,true);assert.equal(cache.length,1);assert.equal((await read(data)).value[other],'general-save');
+ assert.equal((await read(data)).value[k],9);checks++;console.log('PASS integrated general guarded save, readback and cache');
+ const monthState=await readMonth('2026-12');
+ await putMonthCasState(monthState,'monthly-save',deps);
+ assert.equal((await readMonth('2026-12')).raw,'monthly-save');checks++;console.log('PASS integrated month guarded write and readback');
+ await assert.rejects(putMonthCasState(monthState,'stale-month',deps),err=>err.monthSaveOutcome==='failed');
+ assert.equal((await readMonth('2026-12')).raw,'monthly-save');checks++;console.log('PASS integrated stale month rejected with definite conflict');
+ const beforePatch=patches;active=false;
+ await assert.rejects(putMonthCasState(await Promise.resolve(monthState),'invalid-session',deps));
+ active=true;assert.equal(patches,beforePatch);checks++;console.log('PASS changed session prevents guarded write');
+ const current=await read(data);
+ await ok('admin removes epoch in synthetic test',admin(data,{[master]:'{}',[other]:'general-save'}));
+ await assert.rejects(readState(other),/未初期化/);
+ assert.equal(patches,beforePatch);checks++;console.log('PASS missing generation fails closed with no fallback');
+ await ok('restore synthetic fixture only',admin(data,current.value));
+}finally{await fs.rm(dir,{recursive:true,force:true});}
 console.log('PASS '+checks+' Firebase emulator checks (Auth + actual Realtime Database Rules/REST; synthetic data only).');
