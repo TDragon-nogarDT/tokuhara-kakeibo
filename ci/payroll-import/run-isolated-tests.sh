@@ -26,6 +26,7 @@ node check-monthly-detail-ledger.mjs ../..
 node check-monthly-transport.mjs
 node check-write-epoch-prototype.mjs
 node check-history-anchors.mjs
+node check-guarded-migration.mjs
 version=v2026.12.24.PAYROLL-PDF-RC5
 node build-release-candidate.mjs ../.. "$tmp/candidate" "$tmp/pdfjs-dist-6.5.438.tgz" "$tmp/esbuild-linux-x64-0.28.2.tgz" "$version"
 node "$tmp/candidate/ci/check-release-suite.mjs" source "$tmp/candidate"
@@ -39,3 +40,8 @@ for test in check-expense-layout-browser check-integrated-ui-browser check-app-f
  node "$tmp/candidate/ci/$test.mjs" "$tmp/stage/public" "$driver" "$chrome"
 done
 node "$tmp/candidate/ci/check-staging-browser.mjs" "$tmp/stage/public" "$driver" "$chrome" "$version-STAGING"
+
+# Guarded development package remains local-only, and is tested against the
+# original app root with the generation/digest REST model. No public deploy.
+node build-release-candidate.mjs ../.. "$tmp/guarded" "$tmp/pdfjs-dist-6.5.438.tgz" "$tmp/esbuild-linux-x64-0.28.2.tgz" v2026.12.24.PAYROLL-PDF-RC7 --guarded-development
+node check-guarded-app-browser.mjs "$tmp/guarded" "$driver" "$chrome"

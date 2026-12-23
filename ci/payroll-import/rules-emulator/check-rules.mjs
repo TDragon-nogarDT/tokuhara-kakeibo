@@ -11,9 +11,10 @@ import {integrateBackupTransport,integrateBackupIntegrity} from '../integrate-an
 import {createDetail,detailDraft} from '../payroll-details.mjs';
 import {monthlyDetailStatus} from '../monthly-detail-ledger.mjs';
 import {HISTORY_ANCHORS} from '../history-anchors.mjs';
+import {planGuardedRules,planFreshEpoch} from '../guarded-migration.mjs';
 import {emptyAnnual,updateAnnual,formSlip,amounts} from '../annual-core.mjs';
 import {readAnnualLedger,planAnnualAppend} from '../annual-revision-ledger.mjs';
-import {WRITE_EPOCH as k, epochRulePredicate, prepareEpochWrite} from '../write-epoch-prototype.mjs';
+import {WRITE_EPOCH as k, prepareEpochWrite} from '../write-epoch-prototype.mjs';
 const project = 'demo-tk-write-boundary';
 const db = 'http://127.0.0.1:19000';
 const auth = 'http://127.0.0.1:19099';
@@ -66,25 +67,16 @@ await denied('baseline unauthenticated read rejected',request(data));
 const epochPath="root.child('households').child('tokuhara_family_v1').child('data').child('_write_epoch_v1')";
 const prospective="newData.parent().parent().child('data').child('_write_epoch_v1')";
 const archiveWrite=`${allowed} && !data.exists() && newData.exists() && newData.hasChildren(['generation','payload']) && ${epochPath}.isNumber() && newData.child('generation').isNumber() && newData.child('generation').val() === ${epochPath}.val() + 1 && ${prospective}.val() === newData.child('generation').val()`;
-const oldData="root.child('households').child('tokuhara_family_v1').child('data')";
-const newData="newData.parent().parent().child('data')";
-const anchorWrite=`${allowed} && !data.exists() && newData.exists() && newData.hasChildren(['generation','digest']) && ${epochPath}.isNumber() && newData.child('generation').isNumber() && newData.child('generation').val() === ${epochPath}.val() + 1 && ${prospective}.val() === newData.child('generation').val() && !${oldData}.child($entry).exists() && ${newData}.child($entry).isString() && $entry.matches(/^tokuhara-payroll-(annual|detail)-ledger-[A-Za-z0-9-]+$/)`;
-const candidate={households:{tokuhara_family_v1:{
- data:{'.read':allowed,'.write':`${allowed} && ${epochRulePredicate()}`},
- [HISTORY_ANCHORS]:{'.read':allowed,'$entry':{
-  '.write':anchorWrite,
-  generation:{'.validate':'newData.isNumber()'},
-  digest:{'.validate':"newData.isString() && newData.val().matches(/^[a-f0-9]{64}$/)"},
-  '$other':{'.validate':false}
- }},
-
- payroll_archive_v1:{'.read':allowed,'$entry':{
+// Generate exactly the planned production/staging rule shape from the
+// synthetic legacy rule. The archive below is an independent test prototype.
+const candidate=planGuardedRules(baseRules);
+candidate.households.tokuhara_family_v1.payroll_archive_v1={'.read':allowed,'$entry':{
   '.write':archiveWrite,
   generation:{'.validate':'newData.isNumber()'},
   payload:{'.validate':"newData.isString() && newData.val().length > 0"},
   '$other':{'.validate':false}
- }}
-}}};
+ }};
+assert.deepEqual(planFreshEpoch({data:{[master]:'{}'}}),{path:data+'/'+k,value:0});
 await authorize(candidate);
 await denied('uninitialized epoch fails closed',write(data,{...fixture,[k]:1}));
 await ok('admin explicitly initializes epoch on synthetic fixture',admin(data,fixture));
