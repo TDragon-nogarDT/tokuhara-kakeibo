@@ -6,6 +6,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {adaptReleaseTests} from './adapt-release-tests.mjs';
 import {integrateMonthly} from './integrate-monthly.mjs';
 import {integrateAnnual} from './integrate-annual.mjs';
 import {integrateBackupHtml,integrateBackupIntegrity,integrateBackupTransport} from './integrate-annual-backup.mjs';
@@ -112,6 +113,7 @@ try{
  let prep=read('ci/prepare-release-shell.mjs');
  prep=once(prep,`+hashes.map(m=>"'"+sri(m[2])+"'").join(' ');`,`+hashes.map(m=>"'"+sri(m[2])+"'").join(' ')+" '${sandboxScriptHash}'";`);
  write('ci/prepare-release-shell.mjs',prep);
+ adaptReleaseTests(work);
  run(process.execPath,[path.join(work,'ci/prepare-release-shell.mjs'),work,version]);
  fs.renameSync(work,out);
  console.log('LOCAL ONLY: '+out+'; annual writes staging-only; monthly detail writes disabled.');
