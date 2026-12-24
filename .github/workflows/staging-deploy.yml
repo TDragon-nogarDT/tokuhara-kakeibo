@@ -29,23 +29,23 @@ jobs:
         with:
           node-version: '24'
       # Pinned current production source is used only as a read-only baseline.
-      # Only reviewed RC9 changes are applied in a temporary checkout; never publish to production.
+      # Only reviewed RC10 changes are applied in a temporary checkout; never publish to production.
       - name: Checkout pinned RC8 source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: 884ef8a7152d7c7d396c85b9836c9905885dcc99
           path: reviewed-source
           persist-credentials: false
-      - name: Reconstruct and test reviewed RC9 source (no cloud credentials)
+      - name: Reconstruct and test reviewed RC10 source (no cloud credentials)
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C reviewed-source rev-parse HEAD)" = '884ef8a7152d7c7d396c85b9836c9905885dcc99'
-          python3 rc9-stage/apply.py reviewed-source
+          python3 rc10-stage/apply.py reviewed-source
           node reviewed-source/ci/check-release-suite.mjs source reviewed-source
-          npm install --prefix "$RUNNER_TEMP/rc9-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
+          npm install --prefix "$RUNNER_TEMP/rc10-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
           CHROME="$(command -v google-chrome || command -v chromium)"
-          bash reviewed-source/ci/payroll-import/run-isolated-tests.sh "$RUNNER_TEMP/rc9-browser/node_modules/playwright-core/index.mjs" "$CHROME"
+          bash reviewed-source/ci/payroll-import/run-isolated-tests.sh "$RUNNER_TEMP/rc10-browser/node_modules/playwright-core/index.mjs" "$CHROME"
       - name: Recover verified public staging client configuration
         run: |
           set -euo pipefail
@@ -74,15 +74,15 @@ jobs:
           node "$candidate/ci/staging-release-cli.mjs" manifest "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
           python3 - <<'PY'
           import json, os, pathlib
-          expected_path = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'rc9-stage' / 'expected-stage.json'
+          expected_path = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'rc10-stage' / 'expected-stage.json'
           import hashlib
           expected_bytes = expected_path.read_bytes()
-          assert hashlib.sha256(expected_bytes).hexdigest() == 'e7d8f2fab90a8c538066250ea6892acd8eb964c1421c854df6fb2a6feadd45cc'
+          assert hashlib.sha256(expected_bytes).hexdigest() == '97c2d43690f826778f464b0bc3fd62880bb8a2820b61507fed0278216fdd4d97'
           expected = json.loads(expected_bytes)
           generated = json.loads((pathlib.Path(os.environ['RUNNER_TEMP']) / 'staging-manifest.json').read_text())
           assert generated['origin'] == 'https://tokuhara-kakeibo-staging.web.app'
-          assert generated['files'] == expected, 'Build differs from the 24 reviewed RC9 public files; do not publish'
-          print('PASS: all 24 SHA-256 digests match the reviewed RC9 staging files')
+          assert generated['files'] == expected, 'Build differs from the 24 reviewed RC10 public files; do not publish'
+          print('PASS: all 24 SHA-256 digests match the reviewed RC10 staging files')
           PY
       - name: Install pinned Firebase CLI before authentication
         run: npm install --global --no-audit --no-fund firebase-tools@15.38.1
