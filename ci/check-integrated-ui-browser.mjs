@@ -32,7 +32,7 @@ const parts=[react,extract('const jn=',';function Zue(')+';',
  extract('function TkAssetPhase2BPanel(','function TkAssetReport('),
  extract('function TkSpendingInsight(','function Ode('),
  extract('function TkIncomeDeductionAnalysis(','function TkLifePlan('),
- extract('function TkLifePlan(','function kde(')];
+ extract('function TkLifePlan(','const TkAnnualTaxStore=')];
 const sample=syntheticAcceptance();
 const harness=[
  'import {buildSharedSpendingInsight,buildSettlementBasis,calculateHouseholdTotals,buildFixedCostReport,buildLifePlan,buildIncomeDeductionReport,reconcileIncomeDeductions,queryHouseholdReport} from "/finance-core.mjs";',
@@ -105,7 +105,7 @@ try{
 console.log('PASS: nine actual component definitions, bundled React and CSS, isolated harness syntax');
 if(!driver){process.exit(0);}
 const {chromium}=await import(pathToFileURL(driver).href);
-const publicModules=new Set(['/finance-core.mjs','/asset-phase2b.mjs','/export-calendar.mjs','/onesync-panel.mjs','/onesync-controller.mjs','/onesync-store.mjs','/onesync-crypto.mjs','/backup-integrity.mjs']);
+const publicModules=new Set(['/finance-core.mjs','/asset-phase2b.mjs','/export-calendar.mjs','/onesync-panel.mjs','/onesync-controller.mjs','/onesync-store.mjs','/onesync-crypto.mjs','/backup-integrity.mjs','/payroll-feature.mjs']);
 const server=http.createServer((req,res)=>{
  const url=new URL(req.url,'http://127.0.0.1');
  if(req.method!=='GET'||url.search){res.writeHead(405);res.end();return;}

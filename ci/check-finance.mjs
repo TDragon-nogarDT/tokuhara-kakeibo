@@ -204,7 +204,7 @@ const lifeA={useState(init){const i=lifeCursor++;if(!(i in lifeState))lifeState[
 const lifeJsx=(tag,props)=>({tag,props});
 const event={id:'e',name:'試験イベント',targetDate:'2027-04-01',targetAmount:50000};
 const lifeCtx=vm.createContext({A:lifeA,u:{jsx:lifeJsx,jsxs:lifeJsx},h:{},_e:x=>x,se:v=>'¥'+v,jt:()=>'',eN:()=>lp.startMonth,buildLifePlan,events:[event]});
-const lifeStart=html.indexOf('function TkLifePlan('),lifeEnd=html.indexOf('function kde(',lifeStart);
+const lifeStart=html.indexOf('function TkLifePlan('),lifeEnd=html.indexOf('const TkAnnualTaxStore=',lifeStart);
 assert(lifeStart>=0&&lifeEnd>lifeStart);
 vm.runInContext(html.slice(lifeStart,lifeEnd),lifeCtx);
 const lifeFlatten=x=>Array.isArray(x)?x.flatMap(lifeFlatten):x&&typeof x==='object'&&x.tag?[x,...lifeFlatten(x.props.children)]:[];

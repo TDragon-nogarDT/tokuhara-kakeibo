@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import {emptyAnnual,updateAnnual,formSlip,amounts,summarizePayroll,makeReconciliation} from './annual-core.mjs';
+import {trendYears,trendRow,trendDifference} from './annual-trend.mjs';
+import {createAnnualStore} from './annual-store.mjs';
+const now='2026-12-23T03:00:00.000Z',id='00000000-0000-4000-8000-000000000001';
+const row=(year,gross,net,status='paired')=>({kind:'salary',payMonth:year+'-01',status,gross,net});
+function receipt(year,person,payment){
+ const slip=formSlip({...Object.fromEntries(amounts.map(k=>[k,''])),payment:String(payment),payerLabel:'合成勤務先',adjustmentStatus:'unknown',overlap:'independent'},{id,now});
+ return updateAnnual(emptyAnnual(year,person),{type:'upsert',slip},now);
+}
+const cover=r=>updateAnnual(r,{type:'coverage',coverage:'all'},now);
+const load=(a,b,ar=[],br=[])=>({annual:{tocchan:{value:{record:a}},sae:{value:{record:b}}},payroll:{value:{people:[{person:'tocchan',rows:ar},{person:'sae',rows:br}]}}});
+const a=cover(receipt(2026,'tocchan',7000000)),b=cover(receipt(2026,'sae',6000000)),prior=cover(receipt(2025,'tocchan',6000000));
+const rows=[row(2026,7100000,5100000),row(2026,1000,900,'future')];
+let r=await trendRow(2026,'tocchan',load(a,b,rows),'2026-12');
+assert.equal(r.payment,7000000);assert.equal(r.gross,7100000);assert.equal(r.net,5100000);assert.equal(r.grossConfirmed,false);assert.equal(r.netConfirmed,false);
+const p=await trendRow(2025,'tocchan',load(prior,null,[row(2025,6100000,4100000)]),'2026-12');
+assert.deepEqual(trendDifference(r,p,'payment'),{difference:1000000,rate:1000000/6000000*100});
+assert.equal(trendDifference(r,p,'gross'),null);assert.equal(trendDifference(r,{...p,year:2024},'payment'),null);assert.equal(trendDifference(r,{...p,payment:0},'payment'),null);
+assert.equal((await trendRow(2026,'tocchan',load(a,b,rows),'2026-11')).payment,null);
+assert.equal((await trendRow(2026,'all',load(a,null,rows),'2026-12')).payment,null);
+assert.equal((await trendRow(2026,'all',load(a,b,rows),'2026-12')).payment,13000000);
+assert.equal((await trendRow(2026,'tocchan',load(receipt(2026,'tocchan',7000000),b,rows),'2026-12')).payment,null);
+const zero=updateAnnual(emptyAnnual(2026,'sae'),{type:'coverage',coverage:'all',noEmploymentIncomeConfirmed:true},now);
+assert.equal((await trendRow(2026,'sae',load(a,zero,rows),'2026-12')).payment,0);
+assert.equal((await trendRow(2026,'sae',load(a,emptyAnnual(2026,'sae'),rows),'2026-12')).payment,null);
+assert.equal((await trendRow(2026,'all',{annual:{tocchan:{value:{record:a}},sae:{error:true}},payroll:{error:true}},'2026-12')).paymentStatus,'取得失敗');
+const rec=await makeReconciliation(summarizePayroll(rows),a,{excludedFromTaxable:100000,notInPayrollGross:0},now);
+const checked=updateAnnual(a,{type:'reconcile',reconciliation:rec},now);
+r=await trendRow(2026,'tocchan',load(checked,b,rows),'2026-12');assert(r.grossConfirmed&&r.netConfirmed);
+assert.equal((await trendRow(2026,'tocchan',load(checked,b,[row(2026,7100001,5100000)]),'2026-12')).grossConfirmed,false);
+assert.deepEqual(trendYears(2026),[2026,2025,2024,2023,2022]);assert.deepEqual(trendYears(1900),[1900]);
+let active=0,peak=0,started=0,valid=true;
+const store=createAnnualStore({requireSession:uid=>uid,readState:async()=>({raw:null,sessionUid:'fixture'}),saveExpected:()=>{throw Error('no write');},readMonth:async()=>{started++;active++;peak=Math.max(peak,active);await new Promise(r=>setTimeout(r,1));active--;return null;},buildReport:({records})=>records});
+await store.load(2026,'fixture','2026-12');assert.equal(started,26);assert.equal(peak,4);
+started=0;await assert.rejects(()=>store.load(2026,'fixture','2026-12',()=>valid&&started<4),/cancelled/);assert.equal(started,4);
+console.log('PASS: five-year trend, source separation, missing and confirmed zero, household coverage, future and stale data, gated comparison, bounded and cancelled reads');

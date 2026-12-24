@@ -1,0 +1,47 @@
+name: Payroll Rules Emulator
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ci/payroll-import/rules-emulator/**'
+      - 'ci/payroll-import/write-epoch-prototype.mjs'
+      - 'ci/payroll-import/history-anchors.mjs'
+      - 'ci/payroll-import/guarded-migration.mjs'
+      - 'ci/payroll-import/guarded-recovery.mjs'
+      - 'ci/payroll-import/check-guarded-migration.mjs'
+      - 'ci/payroll-import/check-history-anchors.mjs'
+      - 'ci/payroll-import/epoch-leaf-transport.mjs'
+      - 'ci/payroll-import/integrate-epoch-leaves.mjs'
+      - 'ci/payroll-import/integrate-epoch-roots.mjs'
+      - 'ci/payroll-import/monthly-detail-transport.mjs'
+      - 'ci/payroll-import/integrate-annual-backup.mjs'
+      - 'ci/backup-generation.mjs'
+      - 'backup-transport.mjs'
+      - 'backup-integrity.mjs'
+      - 'cloud-read.mjs'
+      - 'cloud-save.mjs'
+      - 'month-cas.mjs'
+      - '.github/workflows/payroll-rules-emulator.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Install pinned test-only emulator command
+        run: |
+          java -version
+          npm install --prefix "$RUNNER_TEMP/tk-firebase-cli" --ignore-scripts --no-audit --no-fund firebase-tools@14.19.1
+      - name: Test actual Auth and RTDB rules locally, no deployment
+        working-directory: ci/payroll-import/rules-emulator
+        run: |
+          node ../check-history-anchors.mjs
+          node ../check-guarded-migration.mjs
+          "$RUNNER_TEMP/tk-firebase-cli/node_modules/.bin/firebase" emulators:exec --project demo-tk-write-boundary --only auth,database --config firebase.json 'node check-rules.mjs'

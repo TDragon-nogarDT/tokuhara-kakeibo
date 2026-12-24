@@ -84,6 +84,7 @@ const server=http.createServer(async(req,res)=>{
   if(url.pathname==='/harness.mjs')return reply(200,harness,{'Content-Type':'text/javascript; charset=utf-8'});
   if(modules.has(url.pathname))return reply(200,fs.readFileSync(path.join(root,url.pathname.slice(1))),{'Content-Type':'text/javascript; charset=utf-8'});
  }
+ if(url.pathname===dbPrefix.slice(0,-1)+'.json'&&req.method==='GET'&&url.search==='?auth=synthetic-only'&&req.headers['x-firebase-appcheck']==='synthetic-only'){reads.push('root');return reply(200,JSON.stringify(Object.fromEntries(records)),{'Content-Type':'application/json',ETag:'"synthetic-root"'});}
  const key=url.pathname.startsWith(dbPrefix)&&url.pathname.endsWith('.json')?decodeURIComponent(url.pathname.slice(dbPrefix.length,-5)):null;
  if(!key||!/^[-a-zA-Z0-9_]+$/.test(key)||url.search!=='?auth=synthetic-only'||req.headers['x-firebase-appcheck']!=='synthetic-only'){
   rejected.push([req.method,url.pathname]);return reply(403,'forbidden');
@@ -155,7 +156,7 @@ try{
   await context.route('**/*',route=>{
    const req=route.request(),url=new URL(req.url());
    const asset=url.origin===origin&&req.method()==='GET'&&!url.search&&(url.pathname==='/'||url.pathname==='/harness.mjs'||modules.has(url.pathname));
-   const synthetic=url.origin===origin&&url.pathname.startsWith(dbPrefix)&&url.search==='?auth=synthetic-only'&&['GET','PUT'].includes(req.method());
+   const synthetic=url.origin===origin&&(url.pathname.startsWith(dbPrefix)||url.pathname===dbPrefix.slice(0,-1)+'.json')&&url.search==='?auth=synthetic-only'&&['GET','PUT'].includes(req.method());
    const addon=url.origin===origin&&req.method()==='GET'&&url.pathname==='/nextphase.html'&&url.search==='?embedded=1';
    if(asset||synthetic||addon)return route.continue();
    if(url.origin!==origin)blocked.push(url.origin);
@@ -193,7 +194,7 @@ try{
    await click(page,'月次');await visible(page,'家族全体の収支');
    await click(page,'資産');await visible(page,'純資産 12か月推移');await visible(page,'¥42,000',true);
    await click(page,'資産の残高入力・設定を開く');await visible(page,'残高を保存',true);await visible(page,'検証用預金',true);
-   await click(page,'📊 年収');await visible(page,'2026年 家族全体の収支');await click(page,'この年の年収を集計する');await visible(page,'給与・賞与の控除差額分析');
+   await click(page,'📊 年収・税金');await visible(page,'2026年分');await visible(page,'年間サマリー');await page.locator('summary').filter({hasText:'従来の年収・月別明細集計'}).click();await click(page,'この年の年収を集計する');await visible(page,'給与・賞与の控除差額分析');
    await navigate(page,'管理');await click(page,'🧾 立替・寄附');
    const iframe=page.locator('#tokuhara-nextphase-frame'),frame=page.frameLocator('#tokuhara-nextphase-frame');
    await frame.getByText('立替・会社精算管理',{exact:true}).waitFor({state:'visible'});
