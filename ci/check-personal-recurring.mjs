@@ -8,7 +8,7 @@ const root=process.argv[2]||'.';
 const {recurringForMonth:select,mergeRecurring:merge}=await import(pathToFileURL(path.resolve(root,'personal-recurring.mjs')).href);
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 assert.equal(html.split('import { recurringForMonth, mergeRecurring as __tkMergeRecurring } from "./personal-recurring.mjs";').length,2);
-assert.equal([...html.matchAll(/\b__tkRecurringForMonth\(/g)].length,5);
+assert.equal([...html.matchAll(/\b__tkRecurringForMonth\(/g)].length,7);
 assert.equal([...html.matchAll(/\b__tkMergeRecurring\(/g)].length,1);
 const master={personalRecurring:{tocchan:[{id:'old',total:100},{id:'new',total:200},{id:'ended',total:300},{id:'next',total:400}],sae:[{id:'new',total:500}]},_personalRecurringStartMonths:{tocchan:{new:'2026-12',next:'2027-01'},sae:{new:'2027-02'}},_personalRecurringEndMonths:{tocchan:{ended:'2026-12'}}};
 const snap=[{id:'old',total:50},{id:'new',total:20},{id:'ended',total:30},{id:'next',total:40},{id:'historic',total:70}];
@@ -23,7 +23,7 @@ assert.equal(select(master,'sae','2027-02',null,'2026-12')[0].total,500);
 assert.deepEqual(select(null,'tocchan','2026-12',null,'2026-12'),[]);
 assert.equal(JSON.stringify({master,snap}),before);
 // Exercise exact bundled snapshot selection expression, not a reimplementation.
-const marker='const finalRe={...next,_recurringSnapshot:';
+const marker='let finalRe={...next,_recurringSnapshot:';
 const a=html.indexOf(marker),b=html.indexOf('};',a);
 assert(a>=0&&b>a&&html.indexOf(marker,a+1)===-1);
 const snapshotExpr=html.slice(a+marker.length,b);
@@ -40,6 +40,21 @@ assert.deepEqual(snapshot('2026-12',{_recurringSnapshot:snap}),select(master,'to
 assert.deepEqual(snapshot('2027-01',{_recurringSnapshot:snap}),select(master,'tocchan','2027-01',null,current));
 current='2027-01';
 assert.deepEqual(snapshot('2026-12',{_recurringSnapshot:snap}),snap);
+// Test the candidate's exact root-save recurring snapshot function too.
+const rootMarker='recurringSnapshot:(data,month,person,next)=>';
+const rootStart=html.indexOf(rootMarker),rootEnd=html.indexOf(',beforePut',rootStart);
+assert(rootStart>=0&&rootEnd>rootStart&&html.indexOf(rootMarker,rootStart+1)===-1);
+const rootSnapshotExpr=html.slice(rootStart+'recurringSnapshot:'.length,rootEnd);
+const rootData={'tokuhara-master-v2':JSON.stringify(master)};
+function rootSnapshot(month,next,person='tocchan'){
+ const ctx=vm.createContext({recurringForMonth:select,eN:()=>current,rootData,month,next,person});
+ return JSON.parse(JSON.stringify(vm.runInContext('const __tkRecurringForMonth='+wrapper+';('+rootSnapshotExpr+')(rootData,month,person,next)',ctx)));
+}
+current='2026-12';
+for(const month of ['2026-11','2026-12','2027-01'])for(const next of [{},{_recurringSnapshot:snap},{_recurringSnapshot:[]}])assert.deepEqual(rootSnapshot(month,next),snapshot(month,next));
+assert.deepEqual(rootSnapshot('2027-02',{},'sae'),select(master,'sae','2027-02',null,current));
+current='2027-01';
+assert.deepEqual(rootSnapshot('2026-12',{_recurringSnapshot:snap}),snap);
 // Hidden master rows must survive edits to the displayed subset.
 const base=[{id:'hidden',total:9},{id:'edit',total:10},{id:'remove',total:20},{id:'future',total:30}];
 const visible=[base[1],base[2]],edited=[{id:'edit',total:0},{id:'added',total:40}];

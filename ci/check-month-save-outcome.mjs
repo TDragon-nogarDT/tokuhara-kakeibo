@@ -22,7 +22,7 @@ function storage(){
  const data=new Map();
  return {data,fail:false,failWrite:false,get length(){if(this.fail)throw Error('storage unavailable');return data.size},key:i=>[...data.keys()][i]??null,getItem:k=>data.get(k)??null,setItem(k,v){if(this.fail||this.failWrite)throw Error('quota exceeded');data.set(k,v)},removeItem:k=>data.delete(k)};
 }
-function server(raw=initial){return {raw,etag:1,puts:0,gets:0,mode:'success',readback:false};}
+function server(raw=initial){return {raw,etag:1,puts:0,gets:0,mode:'success',readback:false,wire:[]};}
 function lockManager(){
  const held=new Set();
  return {async request(name,options,callback){
@@ -39,18 +39,22 @@ function setup({db=server(),store=storage(),uid='A',confirm=true,locks=lockManag
   C:month,D:visible,R:{},$:false,tkSelectedMonth:{current:month},tkAssertMonthOpen:async()=>{if(closed)throw Error('締め済み')},t:{email:'test@example.invalid'},tkMonthLoaded:base,tkMonthBusy:busy,tkLoadSeq:seq,
   tkRequireReadSession(expected){guardCalls++;if(!active||active!==uid||(expected!==undefined&&expected!==active))throw Error('auth switched');return active},
   navigator:{onLine:true,locks},getAuthTok:async()=>'synthetic',getAppCheckTok:async()=>'synthetic',
-  Yue:{databaseURL:'https://synthetic.invalid'},S0:m=>m,pr:m=>m,
-  fetch:async(_url,{method,headers,body})=>{
+  Yue:{databaseURL:'https://synthetic.invalid'},S0:m=>'households/synthetic/data/'+m,pr:m=>m,
+  fetch:async(url,{method,headers,body,cache})=>{
+    const root='https://synthetic.invalid/households/synthetic/data',query='?auth=synthetic';assert.equal(cache,'no-store');assert.equal(headers['X-Firebase-AppCheck'],'synthetic');
+    db.wire.push([url,method]);
+    if(url===root+'/_write_epoch_v1.json'+query){assert.equal(method,'GET');assert.equal(headers['X-Firebase-ETag'],undefined);return {ok:true,json:async()=>db.etag};}
+
     if(method==='GET'){
-      db.gets++;
+      assert.equal(url,root+'/'+month+'.json'+query);assert.equal(headers['X-Firebase-ETag'],'true');db.gets++;
       if(db.readback&&db.mode==='readback-lost')throw Error('readback disconnected');
       if(db.readback&&db.mode==='readback-changed'){db.raw=JSON.stringify({variableExpenses:[{id:'other'}]});db.etag++;}
       return {ok:true,status:200,headers:{get:()=>String(db.etag)},json:async()=>db.raw};
     }
-    assert.equal(method,'PUT');db.puts++;if(putGate)await putGate;
-    assert.equal(store.data.size>0,true,'journal must exist before PUT');
-    if(db.mode==='conflict'||headers['if-match']!==String(db.etag))return {ok:false,status:412};
-    if(!['no-commit-lost','no-commit-500','no-commit-403'].includes(db.mode)){db.raw=JSON.parse(body);db.etag++}
+    assert.equal(url,root+'.json'+query);assert.equal(method,'PATCH');assert.equal(headers['if-match'],undefined);const patch=JSON.parse(body);assert.deepEqual(Object.keys(patch).sort(),['_write_epoch_v1',month].sort());assert.equal(typeof patch[month],'string');db.puts++;if(putGate)await putGate;
+    assert.equal(store.data.size>0,true,'journal must exist before PATCH');
+    if(db.mode==='conflict'||patch._write_epoch_v1!==db.etag+1)return {ok:false,status:403};
+    if(!['no-commit-lost','no-commit-500','no-commit-403'].includes(db.mode)){db.raw=patch[month];db.etag=patch._write_epoch_v1}
     db.readback=true;
     if(db.mode==='auth-switched')active='B';
     if(db.mode.endsWith('-lost')&&db.mode!=='readback-lost')throw Error('network lost');
@@ -74,9 +78,9 @@ const count=t=>JSON.parse(t.db.raw).variableExpenses.length;
 {const t=setup({closed:true});await assert.rejects(t.add,/締め済み/);assert.equal(t.db.puts,0);assert.equal(t.store.data.size,0);}
 for(const mode of ['success','commit-lost','commit-500']){
  const t=setup();t.db.mode=mode;await t.add();assert.equal(count(t),1);assert.equal(t.db.puts,1);assert.equal(t.db.gets,2);assert.equal(t.store.data.size,0);assert.equal(t.cacheWrites(),1);
- assert.equal(t.visible().variableExpenses.length,1);assert.equal(t.pending(),'');
+ assert.equal(t.visible().variableExpenses.length,1);assert.equal(t.pending(),'');assert.equal(t.db.etag,2);assert.deepEqual(t.db.wire.map(x=>x[1]),['GET','GET','GET','PATCH','GET','GET','GET']);
 }
-for(const mode of ['no-commit-lost','no-commit-500','no-commit-403','readback-lost','readback-changed']){
+for(const mode of ['no-commit-lost','no-commit-500','readback-lost','readback-changed']){
  const t=setup();t.db.mode=mode;
  await assert.rejects(t.add,/保存結果が未確定/);assert.equal(t.db.puts,1);assert.equal(t.cacheWrites(),0);assert.equal(t.store.data.size,1);assert.equal(t.pending(),'pending');
  assert.deepEqual([...t.store.data.values()],['1']);assert(![...t.store.data.keys()].join('').includes(entry.name));
@@ -90,7 +94,7 @@ for(const mode of ['no-commit-lost','no-commit-500','no-commit-403','readback-lo
  await refreshed.add();assert.equal(count(t),before+1);assert.equal(t.db.puts,2);
 }
 {
- const t=setup();t.db.mode='conflict';await assert.rejects(t.add,/別端末/);assert.equal(t.db.puts,1);assert.equal(t.db.gets,1);assert.equal(t.store.data.size,0);assert.equal(count(t),0);
+ for(const mode of ['conflict','no-commit-403']){const t=setup();t.db.mode=mode;await assert.rejects(t.add,/別端末/);assert.equal(t.db.puts,1);assert.equal(t.db.gets,1);assert.equal(t.store.data.size,0);assert.equal(count(t),0);assert.equal(t.db.etag,1);}
 }
 {
  const t=setup();t.db.mode='auth-switched';await assert.rejects(t.add,/保存結果が未確定/);assert.equal(t.db.puts,1);assert.equal(t.db.gets,1);assert.equal(t.cacheWrites(),0);assert.equal(t.store.data.size,1);
@@ -113,7 +117,7 @@ for(const mode of ['no-commit-lost','no-commit-500','no-commit-403','readback-lo
 assert(html.includes('onClick:tkResolveMonthPending'));
 assert(html.includes('tkMonthLoaded.current={month,raw};tkRefreshMonthPending(month);'));
 assert(html.includes('window.addEventListener("storage",refresh);'));
-console.log('PASS: verified joint-month save outcomes; persistent lock after uncertain PUT/readback, reload/retry blocked, explicit read-only acknowledgement, auth/ETag/storage guards');
+console.log('PASS: verified joint-month save outcomes; persistent lock after uncertain PATCH/readback, reload/retry blocked, explicit read-only acknowledgement, auth/ETag/storage guards');
 
 {
  const db=server(),store=storage(),locks=lockManager();let release;

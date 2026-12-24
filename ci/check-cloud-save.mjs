@@ -9,14 +9,14 @@ const {saveCloudRecord}=await import(pathToFileURL(path.resolve(root,'cloud-save
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 assert.equal(html.split('import { saveCloudRecord } from "./cloud-save.mjs";').length,2);
 assert(html.includes('function tkCloudCasSave(key,value,options){return saveCloudRecord(key,value,options,'));
-function setup({hasBaseline=true,baseline='old',raw='old',app='synthetic-app',stateUid='A',identity='A:key',status=200,network=false,readFail=false,readbackFail=false,readback='new',switchAt=null}={}){
+function setup({hasBaseline=true,baseline='old',raw='old',app='synthetic-app',stateUid='A',identity='A:key',status=200,network=false,readFail=false,readbackFail=false,readback='new',switchAt=null,epoch=7}={}){
  let uid='A',reads=0;const trace=[],requests=[],writes=[],baselines=new Map(hasBaseline?[[identity,baseline]]:[]);
  const deps={
   tkRequireReadSession(expected){trace.push('guard');if(uid!=='A'||(expected!==undefined&&expected!==uid))throw Error('session changed');return uid},
   tkWriteBaselineKey(key){assert.equal(key,'key');return identity},
   tkCloudBaselines:baselines,
-  tkCloudGetState:async key=>{assert.equal(key,'key');reads++;trace.push('read'+reads);if((reads===1&&readFail)||(reads===2&&readbackFail))throw Error('read failed');if(switchAt==='read'+reads)uid='B';return {raw:reads===1?raw:readback,etag:'synthetic-etag',url:'https://synthetic.invalid/key',appCheck:app,sessionUid:stateUid}},
-  request:async(url,options)=>{trace.push('put');requests.push({url,options});assert.equal(url,'https://synthetic.invalid/key');assert.deepEqual(options,{method:'PUT',headers:{'Content-Type':'application/json','if-match':'synthetic-etag','X-Firebase-AppCheck':'synthetic-app'},body:'"new"',cache:'no-store'});if(switchAt==='put')uid='B';if(network)throw Error('connection lost');return {ok:status===200,status}},
+  tkCloudGetState:async key=>{assert.equal(key,'key');reads++;trace.push('read'+reads);if((reads===1&&readFail)||(reads===2&&readbackFail))throw Error('read failed');if(switchAt==='read'+reads)uid='B';return {raw:reads===1?raw:readback,etag:'synthetic-etag',url:'https://synthetic.invalid/households/synthetic/data/key.json',appCheck:app,sessionUid:stateUid,epoch}},
+  request:async(url,options)=>{trace.push('put');requests.push({url,options});assert.equal(url,'https://synthetic.invalid/households/synthetic/data.json');assert.deepEqual(options,{method:'PATCH',headers:{'Content-Type':'application/json','X-Firebase-AppCheck':'synthetic-app'},body:JSON.stringify({key:'new',_write_epoch_v1:8}),cache:'no-store'});if(switchAt==='put')uid='B';if(network)throw Error('connection lost');return {ok:status===200,status}},
   tokLocalCacheKey:key=>'fb2_A_'+key,
   writeCache:(...args)=>{trace.push('cache');assert.equal(baselines.get(identity),'new');writes.push(args)}
  };
@@ -24,7 +24,7 @@ function setup({hasBaseline=true,baseline='old',raw='old',app='synthetic-app',st
 }
 for(const opts of [{},{hasBaseline:false,raw:null},{baseline:null,raw:null}]){
  const t=setup(opts);assert.deepEqual(await t.run(),{key:'key',value:'new',fbOk:true});
- assert.deepEqual(t.trace,['guard','read1','guard','put','guard','read2','guard','cache']);
+ assert.deepEqual(t.trace,['guard','read1','guard','guard','put','guard','read2','guard','cache']);
  assert.equal(t.baselines.get('A:key'),'new');assert.deepEqual(t.writes,[['fb2_A_key','key','new']]);
 }
 const metadata=setup({hasBaseline:false});await metadata.run({allowUnloaded:true});assert.equal(metadata.requests.length,1);
@@ -50,6 +50,7 @@ for(const [opts,message,reads,puts] of [
  assert.equal(t.reads(),reads);assert.equal(t.requests.length,puts);
  assert.deepEqual([...t.baselines],before);assert.equal(t.writes.length,0);
 }
+const uninitialized=setup({epoch:null});await assert.rejects(()=>uninitialized.run());assert.equal(uninitialized.requests.length,0);assert.equal(uninitialized.writes.length,0);
 const bad=setup();await assert.rejects(()=>bad.run(undefined,123),/型が不正/);assert.equal(bad.reads(),0);
 const a=html.indexOf('async function fr(key,value){'),b=html.indexOf('function Ka()',a);assert(a>=0&&b>a);
 const seen=[],warnings=[];let failure=false;
@@ -58,4 +59,4 @@ vm.runInContext(html.slice(a,b),ctx);
 for(const key of ['tokuhara-last-update-v1','tokuhara-init-v2','tokuhara-master-v2','personal_2026-12_tocchan','tokuhara-last-update-v1-extra'])await ctx.fr(key,'new');
 assert.deepEqual(seen,[['tokuhara-last-update-v1',true],['tokuhara-init-v2',true],['tokuhara-master-v2',false],['personal_2026-12_tocchan',false],['tokuhara-last-update-v1-extra',false]]);
 failure=true;await assert.rejects(()=>ctx.fr('tokuhara-master-v2','new'),/synthetic failure/);assert.equal(warnings.length,1);assert.equal(seen.length,6);
-console.log('PASS: cloud CAS baseline and ETag guards, readback, metadata exceptions, no retries or cache mutation on failure');
+console.log('PASS: guarded cloud PATCH generation and baseline guards, readback, metadata exceptions, no retries or cache mutation on failure');

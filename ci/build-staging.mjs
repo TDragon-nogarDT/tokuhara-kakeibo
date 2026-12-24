@@ -27,9 +27,13 @@ let html=files['index.html'],sw=files['sw.js'];
 const oldVersion=html.match(/window\.APP_VERSION="([^"]+)"/)?.[1];
 assert(oldVersion&&/^v[0-9A-Za-z.-]+$/.test(oldVersion)&&!oldVersion.endsWith('-STAGING'),'Invalid source version');
 const version=oldVersion+'-STAGING';
+// Guarded production builds require an explicit isolated staging write boundary.
+const releaseGate='function tkPayrollReleaseAllowed(){return window.APP_VERSION==='+JSON.stringify(oldVersion)+'&&location.origin==="https://tdragon-nogardt.github.io"&&["/tokuhara-kakeibo/","/tokuhara-kakeibo/index.html"].includes(location.pathname)&&Yue.projectId==="tokuhara-kakeibo"&&Yue.databaseURL==="https://tokuhara-kakeibo-default-rtdb.firebaseio.com";}';
+const stageGate='function tkPayrollReleaseAllowed(){return window.APP_VERSION==='+JSON.stringify(version)+'&&["https://tokuhara-kakeibo-staging.web.app","https://tokuhara-kakeibo-staging.firebaseapp.com","http://127.0.0.1:8787","http://localhost:8787"].includes(location.origin);}';
 const oldScripts=scripts(html);
 assert(oldScripts.length===5,'Unexpected inline scripts; review staging isolation');
 for(const m of oldScripts)assert(html.includes("'sha256-"+hash(m[2])+"'"),'Original CSP hash mismatch');
+if(html.includes('function tkPayrollReleaseAllowed(')){html=unique(html,releaseGate,stageGate);}
 const configRe=/\{apiKey:"[^"]+",authDomain:"[^"]+",databaseURL:"[^"]+",projectId:"[^"]+",storageBucket:"[^"]+",messagingSenderId:"[^"]+",appId:"[^"]+",measurementId:"[^"]+"\}/g;
 const configs=[...html.matchAll(configRe)];
 assert(configs.length===2&&configs[0][0]===configs[1][0]&&configs[0][0].includes('projectId:"tokuhara-kakeibo"'),'Production config anchors changed');

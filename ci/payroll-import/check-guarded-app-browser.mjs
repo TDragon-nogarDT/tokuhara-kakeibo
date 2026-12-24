@@ -8,7 +8,7 @@ import {execFileSync} from 'node:child_process';
 
 const [candidate,driver,chrome,stagePublic]=process.argv.slice(2);
 assert(candidate&&driver&&chrome);
-assert(fs.existsSync(path.join(candidate,'GUARDED-DEVELOPMENT-ONLY.txt')),'Guarded development build required');
+assert(fs.existsSync(path.join(candidate,'GUARDED-DEVELOPMENT-ONLY.txt'))||(stagePublic&&fs.readFileSync(path.join(candidate,'index.html'),'utf8').includes('function tkPayrollReleaseAllowed(')),'Guarded source and isolated staging build required');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'guarded-release-'));
 try{
  fs.cpSync(candidate,temp,{recursive:true});

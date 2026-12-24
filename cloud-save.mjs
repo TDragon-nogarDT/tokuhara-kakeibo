@@ -1,3 +1,4 @@
+import {guardedLeafRead,guardedLeafPut} from "./payroll-feature.mjs";
 // Non-month compare-and-swap save. Dependencies are supplied by the caller; no implicit retries.
 export async function saveCloudRecord(key,value,{allowUnloaded=false}={},{tkRequireReadSession,tkWriteBaselineKey,tkCloudBaselines,tkCloudGetState,request,tokLocalCacheKey,writeCache}){
  const sessionUid=tkRequireReadSession();
@@ -14,7 +15,7 @@ export async function saveCloudRecord(key,value,{allowUnloaded=false}={},{tkRequ
  if(!current.appCheck)throw Error("アプリ認証（App Check）がありません。保存を中止しました");headers["X-Firebase-AppCheck"]=current.appCheck;
  if(current.sessionUid!==sessionUid)throw Error("保存前の認証状態が一致しません");
  let response;
- try{response=await request(current.url,{method:"PUT",headers,body:JSON.stringify(value),cache:"no-store"});}
+ try{response=await guardedLeafPut(current,value,{request,checkSession:()=>tkRequireReadSession(sessionUid)});}
  catch(error){throw Error("保存通信が中断されました。サーバーへ反映済みの可能性があります。再送せず画面を再読み込みして確認してください");}
  if(response.status===412)throw Error("同時編集による競合を検出しました。保存していません");
  if(!response.ok)throw Error(`クラウド保存失敗 (HTTP ${response.status})`);

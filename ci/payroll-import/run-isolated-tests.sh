@@ -15,6 +15,17 @@ cmp "$tmp/sandbox.html" "$tmp/rebuilt.html"
 node build-isolated.mjs "$tmp/pdfjs-dist-6.5.438.tgz" "$tmp/esbuild-linux-x64-0.28.2.tgz" "$tmp/probe.html" --security-probe
 node check-isolated-browser.mjs "$tmp/sandbox.html" "$driver" "$chrome" "$tmp/probe.html"
 
+# Published guarded releases are already integrated; never re-apply legacy transforms.
+if grep -q 'function tkPayrollReleaseAllowed(' ../../index.html; then
+ sandbox=$(find ../.. -maxdepth 1 -name 'payroll-sandbox-*.html' -type f)
+ test -n "$sandbox"
+ cmp "$tmp/sandbox.html" "$sandbox"
+ node check-release-sandbox-browser.mjs ../.. "$driver" "$chrome"
+ node check-history-anchors.mjs
+ node check-guarded-migration.mjs
+ exit 0
+fi
+
 node check-monthly-ui.mjs ../.. "$tmp/sandbox.html" "$driver" "$chrome"
 node check-annual-ui.mjs ../.. "$tmp/sandbox.html" "$driver" "$chrome"
 

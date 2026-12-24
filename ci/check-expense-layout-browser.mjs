@@ -15,7 +15,7 @@ const themes=extract('const jn=','let h=jn;');
 const css=extract('Jd=()=>',';function Zue(');
 const categories=extract('const hn=[',';let _tkIcMode=');
 const methods=extract('VO=["共同クレカ','],$d=');
-const component=extract('function Ede(','function tkAssetActive')+extract('function cN(','function Mde(');
+const component=extract('function Ede(','function tkAssetActive')+extract('function cN(','const TkMonthlyIncomeEditor=');
 const node=(tag,props)=>({tag,props});
 const fixture={
  name:'長い店名・用途のテスト',method:'とっくん',special:true,settled:true,date:'2026-12-19',receiptTotal:328,
@@ -23,7 +23,7 @@ const fixture={
  {name:'個別指定の合成商品',rawAmt:'200',tax:'10',category:'daily',total:220,tocchan:0,sae:220,sp:'custom'}]
 };
 const render=(theme,item,kind)=>{
- const context=vm.createContext({item,kind,u:{jsx:node,jsxs:node},A:{Fragment:'fragment',useState:v=>[typeof v==='function'?v():v,()=>{}],useRef:v=>({current:v})},
+ const context=vm.createContext({item,kind,QM:{createPortal:tree=>tree},document:{body:{}},u:{jsx:node,jsxs:node},A:{Fragment:'fragment',useState:v=>[typeof v==='function'?v():v,()=>{}],useRef:v=>({current:v})},
  se:x=>'¥'+Number(x).toLocaleString('ja-JP'),tkReceiptDelta:receipt.receiptDelta,tkReceiptAdjustmentName:receipt.RECEIPT_ADJUSTMENT_NAME,
  tkAllocateAdjustment:split.allocateAdjustment,tkComputeShares:split.computeShares,tkPercentageFields:split.percentageFields});
  const result=vm.runInContext(themes+'let h='+theme+';const jt=()=>"#7655cb",'+css+';'+categories+';const '+methods+'];'+component+

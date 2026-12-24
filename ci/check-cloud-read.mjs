@@ -9,26 +9,29 @@ const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 assert.equal(html.split('import { readCloudState, readHouseholdRecord } from "./cloud-read.mjs";').length,2);
 assert(html.includes('function tkCloudGetState(key){return readCloudState(key,'));
 assert(html.includes('function Dt(key){return readHouseholdRecord(key,'));
-function rest({offline=false,token='synthetic-id',app='synthetic-app',etag='synthetic-etag',status=200,raw='value',switchAt=null,failBody=false}={}){
- const trace=[];let uid='A';
+function rest({offline=false,token='synthetic-id',app='synthetic-app',etag='synthetic-etag',status=200,raw='value',switchAt=null,failBody=false,epoch=7,after=epoch,epochStatus=200}={}){
+ const trace=[],wire=[];let uid='A',epochs=0;
  const deps={
   tkRequireReadSession(expected){trace.push('guard');if(uid!=='A'||(expected!==undefined&&expected!==uid))throw Error('session changed');return uid},
   isOffline:()=>offline,
   getAuthTok:async()=>{trace.push('id');if(switchAt==='id')uid='B';return token},
   getAppCheckTok:async()=>{trace.push('app');if(switchAt==='app')uid='B';return app},
-  tkCloudPathUrl:(key,t)=>{assert.equal(key,'key');assert.equal(t,'synthetic-id');return 'https://synthetic.invalid/key'},
-  request:async(url,options)=>{trace.push('request');assert.equal(url,'https://synthetic.invalid/key');assert.deepEqual(options,{method:'GET',headers:{'X-Firebase-ETag':'true','X-Firebase-AppCheck':'synthetic-app'},cache:'no-store'});return {ok:status===200,status,headers:{get:k=>{assert.equal(k,'ETag');return etag}},json:async()=>{trace.push('body');if(switchAt==='body')uid='B';if(failBody)throw Error('invalid JSON');return raw}}}
+  tkCloudPathUrl:(key,t)=>{assert.equal(key,'key');assert.equal(t,'synthetic-id');return 'https://synthetic.invalid/households/synthetic/data/key.json'},
+  request:async(url,options)=>{wire.push(url);if(url==='https://synthetic.invalid/households/synthetic/data/_write_epoch_v1.json'){assert.deepEqual(options,{method:'GET',headers:{'X-Firebase-AppCheck':'synthetic-app'},cache:'no-store'});epochs++;return {ok:epochStatus===200,json:async()=>epochs===1?epoch:after};}trace.push('request');assert.equal(url,'https://synthetic.invalid/households/synthetic/data/key.json');assert.deepEqual(options,{method:'GET',headers:{'X-Firebase-ETag':'true','X-Firebase-AppCheck':'synthetic-app'},cache:'no-store'});return {ok:status===200,status,headers:{get:k=>{assert.equal(k,'ETag');return etag}},json:async()=>{trace.push('body');if(switchAt==='body')uid='B';if(failBody)throw Error('invalid JSON');return raw}}}
  };
- return {trace,run:()=>readCloudState('key',deps)};
+ return {trace,wire,run:()=>readCloudState('key',deps)};
 }
-const valid=rest();assert.deepEqual(await valid.run(),{raw:'value',etag:'synthetic-etag',url:'https://synthetic.invalid/key',appCheck:'synthetic-app',sessionUid:'A'});
-assert.deepEqual(valid.trace,['guard','id','app','guard','request','body','guard']);
+const valid=rest();assert.deepEqual(await valid.run(),{raw:'value',etag:'synthetic-etag',url:'https://synthetic.invalid/households/synthetic/data/key.json',appCheck:'synthetic-app',sessionUid:'A',epoch:7});
+assert.deepEqual(valid.trace,['guard','id','app','guard','guard','guard','request','guard','guard','body','guard']);
+assert.deepEqual(valid.wire,['https://synthetic.invalid/households/synthetic/data/_write_epoch_v1.json','https://synthetic.invalid/households/synthetic/data/key.json','https://synthetic.invalid/households/synthetic/data/_write_epoch_v1.json']);
+for(const opts of [{epoch:null},{epoch:'7'},{epochStatus:403}]){const t=rest(opts);await assert.rejects(t.run);assert.deepEqual(t.wire,['https://synthetic.invalid/households/synthetic/data/_write_epoch_v1.json']);}
+const raced=rest({after:8});await assert.rejects(raced.run,/別端末/);assert.equal(raced.wire.length,3);
 assert.equal((await rest({raw:null}).run()).raw,null);
 for(const opts of [{offline:true},{token:null},{app:null},{switchAt:'id'},{switchAt:'app'}]){
- const t=rest(opts);await assert.rejects(t.run);assert(!t.trace.includes('request'));
+ const t=rest(opts);await assert.rejects(t.run);assert.equal(t.wire.length,0);assert(!t.trace.includes('request'));
 }
 for(const opts of [{etag:null},{status:403},{raw:{}},{raw:0},{raw:[]},{switchAt:'body'},{failBody:true}]){
- const t=rest(opts);await assert.rejects(t.run);assert.equal(t.trace.filter(x=>x==='request').length,1);
+ const t=rest(opts);await assert.rejects(t.run);assert.equal(t.trace.filter(x=>x==='request').length,1);assert.equal(t.wire.length,3);
 }
 function sdk({offline=false,db=true,exists=true,raw='cloud',failure=false,switchUser=false,cache='cached'}={}){
  const trace=[],baseline=new Map(),writes=[];let uid='A';
@@ -56,4 +59,4 @@ assert.equal(await sdk({db:false,cache:null}).run(),null);
 for(const offline of [true,false]){
  const t=sdk({offline,switchUser:true});await assert.rejects(t.run,/session changed/);assert(!t.trace.includes('cache'));assert.equal(t.baseline.size,0);assert.equal(t.writes.length,0);
 }
-console.log('PASS: REST read auth/ETag/format and SDK read order, online errors, existing offline fallback, no stale-session cache access');
+console.log('PASS: REST read generation sandwich/auth/ETag/format and SDK read order, online errors, existing offline fallback, no stale-session cache access');
