@@ -1,0 +1,586 @@
+diff --git a/ci/check-cloud-read.mjs b/ci/check-cloud-read.mjs
+--- a/ci/check-cloud-read.mjs
++++ b/ci/check-cloud-read.mjs
+@@ -9,26 +9,29 @@
+ assert.equal(html.split('import { readCloudState, readHouseholdRecord } from "./cloud-read.mjs";').length,2);
+ assert(html.includes('function tkCloudGetState(key){return readCloudState(key,'));
+ assert(html.includes('function Dt(key){return readHouseholdRecord(key,'));
+-function rest({offline=false,token='synthetic-id',app='synthetic-app',etag='synthetic-etag',status=200,raw='value',switchAt=null,failBody=false}={}){
+- const trace=[];let uid='A';
++function rest({offline=false,token='synthetic-id',app='synthetic-app',etag='synthetic-etag',status=200,raw='value',switchAt=null,failBody=false,epoch=7,after=epoch,epochStatus=200}={}){
++ const trace=[],wire=[];let uid='A',epochs=0;
+  const deps={
+   tkRequireReadSession(expected){trace.push('guard');if(uid!=='A'||(expected!==undefined&&expected!==uid))throw Error('session changed');return uid},
+   isOffline:()=>offline,
+   getAuthTok:async()=>{trace.push('id');if(switchAt==='id')uid='B';return token},
+   getAppCheckTok:async()=>{trace.push('app');if(switchAt==='app')uid='B';return app},
+-  tkCloudPathUrl:(key,t)=>{assert.equal(key,'key');assert.equal(t,'synthetic-id');return 'https://synthetic.invalid/key'},
+-  request:async(url,options)=>{trace.push('request');assert.equal(url,'https://synthetic.invalid/key');assert.deepEqual(options,{method:'GET',headers:{'X-Firebase-ETag':'true','X-Firebase-AppCheck':'synthetic-app'},cache:'no-store'});return {ok:status===200,status,headers:{get:k=>{assert.equal(k,'ETag');return etag}},json:async()=>{trace.push('body');if(switchAt==='body')uid='B';if(failBody)throw Error('invalid JSON');return raw}}}
++  tkCloudPathUrl:(key,t)=>{assert.equal(key,'key');assert.equal(t,'synthetic-id');return 'https://synthetic.invalid/households/synthetic/data/key.json'},
++  request:async(url,options)=>{wire.push(url);if(url==='https://synthetic.invalid/households/synthetic/data/_write_epoch_v1.json'){assert.deepEqual(options,{method:'GET',headers:{'X-Firebase-AppCheck':'synthetic-app'},cache:'no-store'});epochs++;return {ok:epochStatus===200,json:async()=>epochs===1?epoch:after};}trace.push('request');assert.equal(url,'https://synthetic.invalid/households/synthetic/data/key.json');assert.deepEqual(options,{method:'GET',headers:{'X-Firebase-ETag':'true','X-Firebase-AppCheck':'synthetic-app'},cache:'no-store'});return {ok:status===200,status,headers:{get:k=>{assert.equal(k,'ETag');return etag}},json:async()=>{trace.push('body');if(switchAt==='body')uid='B';if(failBody)throw Error('invalid JSON');return raw}}}
+  };
+- return {trace,run:()=>readCloudState('key',deps)};
++ return {trace,wire,run:()=>readCloudState('key',deps)};
+ }
+-const valid=rest();assert.deepEqual(await valid.run(),{raw:'value',etag:'synthetic-etag',url:'https://synthetic.invalid/key',appCheck:'synthetic-app',sessionUid:'A'});
+-assert.deepEqual(valid.trace,['guard','id','app','guard','request','body','guard']);
++const valid=rest();assert.deepEqual(await valid.run(),{raw:'value',etag:'synthetic-etag',url:'https://synthetic.invalid/households/synthetic/data/key.json',appCheck:'synthetic-app',sessionUid:'A',epoch:7});
++assert.deepEqual(valid.trace,['guard','id','app','guard','guard','guard','request','guard','guard','body','guard']);
++assert.deepEqual(valid.wire,['https://synthetic.invalid/households/synthetic/data/_write_epoch_v1.json','https://synthetic.invalid/households/synthetic/data/key.json','https://synthetic.invalid/households/synthetic/data/_write_epoch_v1.json']);
++for(const opts of [{epoch:null},{epoch:'7'},{epochStatus:403}]){const t=rest(opts);await assert.rejects(t.run);assert.deepEqual(t.wire,['https://synthetic.invalid/households/synthetic/data/_write_epoch_v1.json']);}
++const raced=rest({after:8});await assert.rejects(raced.run,/別端末/);assert.equal(raced.wire.length,3);
+ assert.equal((await rest({raw:null}).run()).raw,null);
+ for(const opts of [{offline:true},{token:null},{app:null},{switchAt:'id'},{switchAt:'app'}]){
+- const t=rest(opts);await assert.rejects(t.run);assert(!t.trace.includes('request'));
++ const t=rest(opts);await assert.rejects(t.run);assert.equal(t.wire.length,0);assert(!t.trace.includes('request'));
+ }
+ for(const opts of [{etag:null},{status:403},{raw:{}},{raw:0},{raw:[]},{switchAt:'body'},{failBody:true}]){
+- const t=rest(opts);await assert.rejects(t.run);assert.equal(t.trace.filter(x=>x==='request').length,1);
++ const t=rest(opts);await assert.rejects(t.run);assert.equal(t.trace.filter(x=>x==='request').length,1);assert.equal(t.wire.length,3);
+ }
+ function sdk({offline=false,db=true,exists=true,raw='cloud',failure=false,switchUser=false,cache='cached'}={}){
+  const trace=[],baseline=new Map(),writes=[];let uid='A';
+@@ -56,4 +59,4 @@
+ for(const offline of [true,false]){
+  const t=sdk({offline,switchUser:true});await assert.rejects(t.run,/session changed/);assert(!t.trace.includes('cache'));assert.equal(t.baseline.size,0);assert.equal(t.writes.length,0);
+ }
+-console.log('PASS: REST read auth/ETag/format and SDK read order, online errors, existing offline fallback, no stale-session cache access');
++console.log('PASS: REST read generation sandwich/auth/ETag/format and SDK read order, online errors, existing offline fallback, no stale-session cache access');
+diff --git a/ci/check-cloud-save.mjs b/ci/check-cloud-save.mjs
+--- a/ci/check-cloud-save.mjs
++++ b/ci/check-cloud-save.mjs
+@@ -9,14 +9,14 @@
+ const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+ assert.equal(html.split('import { saveCloudRecord } from "./cloud-save.mjs";').length,2);
+ assert(html.includes('function tkCloudCasSave(key,value,options){return saveCloudRecord(key,value,options,'));
+-function setup({hasBaseline=true,baseline='old',raw='old',app='synthetic-app',stateUid='A',identity='A:key',status=200,network=false,readFail=false,readbackFail=false,readback='new',switchAt=null}={}){
++function setup({hasBaseline=true,baseline='old',raw='old',app='synthetic-app',stateUid='A',identity='A:key',status=200,network=false,readFail=false,readbackFail=false,readback='new',switchAt=null,epoch=7}={}){
+  let uid='A',reads=0;const trace=[],requests=[],writes=[],baselines=new Map(hasBaseline?[[identity,baseline]]:[]);
+  const deps={
+   tkRequireReadSession(expected){trace.push('guard');if(uid!=='A'||(expected!==undefined&&expected!==uid))throw Error('session changed');return uid},
+   tkWriteBaselineKey(key){assert.equal(key,'key');return identity},
+   tkCloudBaselines:baselines,
+-  tkCloudGetState:async key=>{assert.equal(key,'key');reads++;trace.push('read'+reads);if((reads===1&&readFail)||(reads===2&&readbackFail))throw Error('read failed');if(switchAt==='read'+reads)uid='B';return {raw:reads===1?raw:readback,etag:'synthetic-etag',url:'https://synthetic.invalid/key',appCheck:app,sessionUid:stateUid}},
+-  request:async(url,options)=>{trace.push('put');requests.push({url,options});assert.equal(url,'https://synthetic.invalid/key');assert.deepEqual(options,{method:'PUT',headers:{'Content-Type':'application/json','if-match':'synthetic-etag','X-Firebase-AppCheck':'synthetic-app'},body:'"new"',cache:'no-store'});if(switchAt==='put')uid='B';if(network)throw Error('connection lost');return {ok:status===200,status}},
++  tkCloudGetState:async key=>{assert.equal(key,'key');reads++;trace.push('read'+reads);if((reads===1&&readFail)||(reads===2&&readbackFail))throw Error('read failed');if(switchAt==='read'+reads)uid='B';return {raw:reads===1?raw:readback,etag:'synthetic-etag',url:'https://synthetic.invalid/households/synthetic/data/key.json',appCheck:app,sessionUid:stateUid,epoch}},
++  request:async(url,options)=>{trace.push('put');requests.push({url,options});assert.equal(url,'https://synthetic.invalid/households/synthetic/data.json');assert.deepEqual(options,{method:'PATCH',headers:{'Content-Type':'application/json','X-Firebase-AppCheck':'synthetic-app'},body:JSON.stringify({key:'new',_write_epoch_v1:8}),cache:'no-store'});if(switchAt==='put')uid='B';if(network)throw Error('connection lost');return {ok:status===200,status}},
+   tokLocalCacheKey:key=>'fb2_A_'+key,
+   writeCache:(...args)=>{trace.push('cache');assert.equal(baselines.get(identity),'new');writes.push(args)}
+  };
+@@ -24,7 +24,7 @@
+ }
+ for(const opts of [{},{hasBaseline:false,raw:null},{baseline:null,raw:null}]){
+  const t=setup(opts);assert.deepEqual(await t.run(),{key:'key',value:'new',fbOk:true});
+- assert.deepEqual(t.trace,['guard','read1','guard','put','guard','read2','guard','cache']);
++ assert.deepEqual(t.trace,['guard','read1','guard','guard','put','guard','read2','guard','cache']);
+  assert.equal(t.baselines.get('A:key'),'new');assert.deepEqual(t.writes,[['fb2_A_key','key','new']]);
+ }
+ const metadata=setup({hasBaseline:false});await metadata.run({allowUnloaded:true});assert.equal(metadata.requests.length,1);
+@@ -50,6 +50,7 @@
+  assert.equal(t.reads(),reads);assert.equal(t.requests.length,puts);
+  assert.deepEqual([...t.baselines],before);assert.equal(t.writes.length,0);
+ }
++const uninitialized=setup({epoch:null});await assert.rejects(()=>uninitialized.run());assert.equal(uninitialized.requests.length,0);assert.equal(uninitialized.writes.length,0);
+ const bad=setup();await assert.rejects(()=>bad.run(undefined,123),/型が不正/);assert.equal(bad.reads(),0);
+ const a=html.indexOf('async function fr(key,value){'),b=html.indexOf('function Ka()',a);assert(a>=0&&b>a);
+ const seen=[],warnings=[];let failure=false;
+@@ -58,4 +59,4 @@
+ for(const key of ['tokuhara-last-update-v1','tokuhara-init-v2','tokuhara-master-v2','personal_2026-12_tocchan','tokuhara-last-update-v1-extra'])await ctx.fr(key,'new');
+ assert.deepEqual(seen,[['tokuhara-last-update-v1',true],['tokuhara-init-v2',true],['tokuhara-master-v2',false],['personal_2026-12_tocchan',false],['tokuhara-last-update-v1-extra',false]]);
+ failure=true;await assert.rejects(()=>ctx.fr('tokuhara-master-v2','new'),/synthetic failure/);assert.equal(warnings.length,1);assert.equal(seen.length,6);
+-console.log('PASS: cloud CAS baseline and ETag guards, readback, metadata exceptions, no retries or cache mutation on failure');
++console.log('PASS: guarded cloud PATCH generation and baseline guards, readback, metadata exceptions, no retries or cache mutation on failure');
+diff --git a/ci/check-month-cas.mjs b/ci/check-month-cas.mjs
+--- a/ci/check-month-cas.mjs
++++ b/ci/check-month-cas.mjs
+@@ -9,33 +9,37 @@
+ assert.equal(html.split('import { readMonthCasState, putMonthCasState, monthSaveMarkers, finishMonthSave, acknowledgeMonthSaveMarkers, saveVerifiedMonthCasState, MONTH_SAVE_UNKNOWN } from "./month-cas.mjs";').length,2);
+ assert(html.includes('function tkGetMonthCasState(month){return readMonthCasState(month,'));
+ assert(html.includes('function tkPutMonthCasState(state,nextRaw){return putMonthCasState(state,nextRaw,'));
+-function setup({offline=false,id='synthetic-id',app='synthetic-app',etag='synthetic-etag',raw='old',getStatus=200,putStatus=200,switchAt='',network=false}={}){
+- let uid='A';const trace=[],requests=[];
++function setup({offline=false,id='synthetic-id',app='synthetic-app',etag='synthetic-etag',raw='old',getStatus=200,putStatus=200,switchAt='',network=false,epoch=7,after=epoch}={}){
++ let uid='A',epochs=0;const trace=[],requests=[];
+  const deps={
+   tkRequireReadSession(expected){trace.push('guard');if(uid!=='A'||(expected!==undefined&&expected!==uid))throw Error('session changed');return uid},
+   isOffline:()=>offline,
+   getAuthTok:async()=>{trace.push('id');if(switchAt==='id')uid='B';return id},
+   getAppCheckTok:async()=>{trace.push('app');if(switchAt==='app')uid='B';return app},
+-  monthUrl:(month,token)=>{trace.push('url');assert.equal(month,'2026-12');assert.equal(token,'synthetic-id');return 'https://synthetic.invalid/month'},
+-  request:async(url,options)=>{requests.push({url,options});assert.equal(url,'https://synthetic.invalid/month');assert.equal(options.cache,'no-store');assert.equal(options.headers['X-Firebase-AppCheck'],'synthetic-app');
+-   if(options.method==='GET'){trace.push('get');assert.equal(options.headers['X-Firebase-ETag'],'true');return {ok:getStatus===200,status:getStatus,headers:{get:k=>{assert.equal(k,'ETag');return etag}},json:async()=>{trace.push('body');if(switchAt==='body')uid='B';return raw}}}
+-   assert.equal(options.method,'PUT');trace.push('put');assert.equal(options.headers['if-match'],'synthetic-etag');assert.equal(options.headers['Content-Type'],'application/json');assert.equal(options.body,JSON.stringify('new'));if(switchAt==='put')uid='B';if(network)throw Error('connection lost');return {ok:putStatus===200,status:putStatus};
++  monthUrl:(month,token)=>{trace.push('url');assert.equal(month,'2026-12');assert.equal(token,'synthetic-id');return 'https://synthetic.invalid/households/synthetic/data/month.json'},
++  request:async(url,options)=>{requests.push({url,options});assert.equal(options.cache,'no-store');assert.equal(options.headers['X-Firebase-AppCheck'],'synthetic-app');
++   if(url==='https://synthetic.invalid/households/synthetic/data/_write_epoch_v1.json'){assert.deepEqual(options,{method:'GET',headers:{'X-Firebase-AppCheck':'synthetic-app'},cache:'no-store'});epochs++;return {ok:true,json:async()=>epochs===1?epoch:after};}
++   if(options.method==='GET'){assert.equal(url,'https://synthetic.invalid/households/synthetic/data/month.json');trace.push('get');assert.equal(options.headers['X-Firebase-ETag'],'true');return {ok:getStatus===200,status:getStatus,headers:{get:k=>{assert.equal(k,'ETag');return etag}},json:async()=>{trace.push('body');if(switchAt==='body')uid='B';return raw}}}
++   assert.equal(url,'https://synthetic.invalid/households/synthetic/data.json');assert.equal(options.method,'PATCH');trace.push('put');assert.equal(options.headers['if-match'],undefined);assert.equal(options.headers['Content-Type'],'application/json');assert.deepEqual(JSON.parse(options.body),{month:'new',_write_epoch_v1:8});if(switchAt==='put')uid='B';if(network)throw Error('connection lost');return {ok:putStatus===200,status:putStatus};
+   }
+  };
+  return {trace,requests,setUid:v=>{uid=v},read:(month='2026-12')=>readMonthCasState(month,deps),put:(state)=>putMonthCasState(state,'new',deps)};
+ }
+ const t=setup();const state=await t.read();
+-assert.deepEqual(state,{month:'2026-12',raw:'old',etag:'synthetic-etag',url:'https://synthetic.invalid/month',appCheck:'synthetic-app',sessionUid:'A'});
+-assert.deepEqual(t.trace,['guard','id','url','app','guard','get','body','guard']);
+-await t.put(state);assert.deepEqual(t.trace.slice(-3),['guard','put','guard']);
+-assert.equal(t.requests.length,2);
++assert.deepEqual(state,{month:'2026-12',raw:'old',etag:'synthetic-etag',url:'https://synthetic.invalid/households/synthetic/data/month.json',appCheck:'synthetic-app',sessionUid:'A',epoch:7});
++assert.deepEqual(t.trace,['guard','id','url','app','guard','guard','guard','get','guard','guard','body','guard']);
++await t.put(state);assert.deepEqual(t.trace.slice(-4),['guard','guard','put','guard']);
++assert.equal(t.requests.length,4);
+ assert.equal((await setup({raw:null}).read()).raw,null);
+ for(const invalid of ['2026-00','2026-13','2026-1','2026-12-01','invalid','']){const a=setup();await assert.rejects(()=>a.read(invalid),/月の形式/);assert.equal(a.requests.length,0)}
+ for(const opts of [{offline:true},{id:null},{app:null},{switchAt:'id'},{switchAt:'app'}]){const a=setup(opts);await assert.rejects(()=>a.read());assert.equal(a.requests.length,0)}
+-for(const opts of [{etag:null},{raw:{}},{raw:1},{raw:[]},{getStatus:403},{switchAt:'body'}]){const a=setup(opts);await assert.rejects(()=>a.read());assert.equal(a.requests.length,1)}
+-for(const [opts,pattern] of [[{putStatus:412},/別端末/],[{putStatus:403},/HTTP 403/],[{network:true},/connection lost/],[{switchAt:'put'},/session changed/]]){
+- const a=setup(opts),s=await a.read();await assert.rejects(()=>a.put(s),pattern);assert.equal(a.requests.length,2,'must not retry PUT');
++for(const opts of [{etag:null},{raw:{}},{raw:1},{raw:[]},{getStatus:403},{switchAt:'body'}]){const a=setup(opts);await assert.rejects(()=>a.read());assert.equal(a.requests.length,3)}
++for(const [opts,pattern] of [[{putStatus:412},/別端末/],[{putStatus:403},/別端末/],[{putStatus:500},/HTTP 500/],[{network:true},/connection lost/],[{switchAt:'put'},/session changed/]]){
++ const a=setup(opts),s=await a.read();await assert.rejects(()=>a.put(s),pattern);assert.equal(a.requests.length,4,'must not retry PATCH');
+ }
+ for(const patch of [{appCheck:null},{sessionUid:null},{sessionUid:'B'}]){const a=setup();await assert.rejects(()=>a.put({...state,...patch}));assert.equal(a.requests.length,0)}
+-const stale=setup();const staleState=await stale.read();stale.setUid('B');await assert.rejects(()=>stale.put(staleState),/session changed/);assert.equal(stale.requests.length,1);
+-console.log('PASS: monthly REST format, auth, App Check, ETag, conflict and no implicit retries');
++const stale=setup();const staleState=await stale.read();stale.setUid('B');await assert.rejects(()=>stale.put(staleState),/session changed/);assert.equal(stale.requests.length,3);
++assert.deepEqual(t.requests.map(r=>r.url),['https://synthetic.invalid/households/synthetic/data/_write_epoch_v1.json','https://synthetic.invalid/households/synthetic/data/month.json','https://synthetic.invalid/households/synthetic/data/_write_epoch_v1.json','https://synthetic.invalid/households/synthetic/data.json']);
++const missing=setup({epoch:null});await assert.rejects(missing.read,/未初期化/);assert.equal(missing.requests.length,1);
++const race=setup({after:8});await assert.rejects(race.read,/別端末/);assert.equal(race.requests.length,3);
++console.log('PASS: guarded monthly REST, two generation reads, atomic PATCH, auth, ETag, conflict and no implicit retries');
+diff --git a/ci/check-month-save-outcome.mjs b/ci/check-month-save-outcome.mjs
+--- a/ci/check-month-save-outcome.mjs
++++ b/ci/check-month-save-outcome.mjs
+@@ -22,7 +22,7 @@
+  const data=new Map();
+  return {data,fail:false,failWrite:false,get length(){if(this.fail)throw Error('storage unavailable');return data.size},key:i=>[...data.keys()][i]??null,getItem:k=>data.get(k)??null,setItem(k,v){if(this.fail||this.failWrite)throw Error('quota exceeded');data.set(k,v)},removeItem:k=>data.delete(k)};
+ }
+-function server(raw=initial){return {raw,etag:1,puts:0,gets:0,mode:'success',readback:false};}
++function server(raw=initial){return {raw,etag:1,puts:0,gets:0,mode:'success',readback:false,wire:[]};}
+ function lockManager(){
+  const held=new Set();
+  return {async request(name,options,callback){
+@@ -39,18 +39,22 @@
+   C:month,D:visible,R:{},$:false,tkSelectedMonth:{current:month},tkAssertMonthOpen:async()=>{if(closed)throw Error('締め済み')},t:{email:'test@example.invalid'},tkMonthLoaded:base,tkMonthBusy:busy,tkLoadSeq:seq,
+   tkRequireReadSession(expected){guardCalls++;if(!active||active!==uid||(expected!==undefined&&expected!==active))throw Error('auth switched');return active},
+   navigator:{onLine:true,locks},getAuthTok:async()=>'synthetic',getAppCheckTok:async()=>'synthetic',
+-  Yue:{databaseURL:'https://synthetic.invalid'},S0:m=>m,pr:m=>m,
+-  fetch:async(_url,{method,headers,body})=>{
++  Yue:{databaseURL:'https://synthetic.invalid'},S0:m=>'households/synthetic/data/'+m,pr:m=>m,
++  fetch:async(url,{method,headers,body,cache})=>{
++    const root='https://synthetic.invalid/households/synthetic/data',query='?auth=synthetic';assert.equal(cache,'no-store');assert.equal(headers['X-Firebase-AppCheck'],'synthetic');
++    db.wire.push([url,method]);
++    if(url===root+'/_write_epoch_v1.json'+query){assert.equal(method,'GET');assert.equal(headers['X-Firebase-ETag'],undefined);return {ok:true,json:async()=>db.etag};}
++
+     if(method==='GET'){
+-      db.gets++;
++      assert.equal(url,root+'/'+month+'.json'+query);assert.equal(headers['X-Firebase-ETag'],'true');db.gets++;
+       if(db.readback&&db.mode==='readback-lost')throw Error('readback disconnected');
+       if(db.readback&&db.mode==='readback-changed'){db.raw=JSON.stringify({variableExpenses:[{id:'other'}]});db.etag++;}
+       return {ok:true,status:200,headers:{get:()=>String(db.etag)},json:async()=>db.raw};
+     }
+-    assert.equal(method,'PUT');db.puts++;if(putGate)await putGate;
+-    assert.equal(store.data.size>0,true,'journal must exist before PUT');
+-    if(db.mode==='conflict'||headers['if-match']!==String(db.etag))return {ok:false,status:412};
+-    if(!['no-commit-lost','no-commit-500','no-commit-403'].includes(db.mode)){db.raw=JSON.parse(body);db.etag++}
++    assert.equal(url,root+'.json'+query);assert.equal(method,'PATCH');assert.equal(headers['if-match'],undefined);const patch=JSON.parse(body);assert.deepEqual(Object.keys(patch).sort(),['_write_epoch_v1',month].sort());assert.equal(typeof patch[month],'string');db.puts++;if(putGate)await putGate;
++    assert.equal(store.data.size>0,true,'journal must exist before PATCH');
++    if(db.mode==='conflict'||patch._write_epoch_v1!==db.etag+1)return {ok:false,status:403};
++    if(!['no-commit-lost','no-commit-500','no-commit-403'].includes(db.mode)){db.raw=patch[month];db.etag=patch._write_epoch_v1}
+     db.readback=true;
+     if(db.mode==='auth-switched')active='B';
+     if(db.mode.endsWith('-lost')&&db.mode!=='readback-lost')throw Error('network lost');
+@@ -74,9 +78,9 @@
+ {const t=setup({closed:true});await assert.rejects(t.add,/締め済み/);assert.equal(t.db.puts,0);assert.equal(t.store.data.size,0);}
+ for(const mode of ['success','commit-lost','commit-500']){
+  const t=setup();t.db.mode=mode;await t.add();assert.equal(count(t),1);assert.equal(t.db.puts,1);assert.equal(t.db.gets,2);assert.equal(t.store.data.size,0);assert.equal(t.cacheWrites(),1);
+- assert.equal(t.visible().variableExpenses.length,1);assert.equal(t.pending(),'');
+-}
+-for(const mode of ['no-commit-lost','no-commit-500','no-commit-403','readback-lost','readback-changed']){
++ assert.equal(t.visible().variableExpenses.length,1);assert.equal(t.pending(),'');assert.equal(t.db.etag,2);assert.deepEqual(t.db.wire.map(x=>x[1]),['GET','GET','GET','PATCH','GET','GET','GET']);
++}
++for(const mode of ['no-commit-lost','no-commit-500','readback-lost','readback-changed']){
+  const t=setup();t.db.mode=mode;
+  await assert.rejects(t.add,/保存結果が未確定/);assert.equal(t.db.puts,1);assert.equal(t.cacheWrites(),0);assert.equal(t.store.data.size,1);assert.equal(t.pending(),'pending');
+  assert.deepEqual([...t.store.data.values()],['1']);assert(![...t.store.data.keys()].join('').includes(entry.name));
+@@ -90,7 +94,7 @@
+  await refreshed.add();assert.equal(count(t),before+1);assert.equal(t.db.puts,2);
+ }
+ {
+- const t=setup();t.db.mode='conflict';await assert.rejects(t.add,/別端末/);assert.equal(t.db.puts,1);assert.equal(t.db.gets,1);assert.equal(t.store.data.size,0);assert.equal(count(t),0);
++ for(const mode of ['conflict','no-commit-403']){const t=setup();t.db.mode=mode;await assert.rejects(t.add,/別端末/);assert.equal(t.db.puts,1);assert.equal(t.db.gets,1);assert.equal(t.store.data.size,0);assert.equal(count(t),0);assert.equal(t.db.etag,1);}
+ }
+ {
+  const t=setup();t.db.mode='auth-switched';await assert.rejects(t.add,/保存結果が未確定/);assert.equal(t.db.puts,1);assert.equal(t.db.gets,1);assert.equal(t.cacheWrites(),0);assert.equal(t.store.data.size,1);
+@@ -113,7 +117,7 @@
+ assert(html.includes('onClick:tkResolveMonthPending'));
+ assert(html.includes('tkMonthLoaded.current={month,raw};tkRefreshMonthPending(month);'));
+ assert(html.includes('window.addEventListener("storage",refresh);'));
+-console.log('PASS: verified joint-month save outcomes; persistent lock after uncertain PUT/readback, reload/retry blocked, explicit read-only acknowledgement, auth/ETag/storage guards');
++console.log('PASS: verified joint-month save outcomes; persistent lock after uncertain PATCH/readback, reload/retry blocked, explicit read-only acknowledgement, auth/ETag/storage guards');
+ 
+ {
+  const db=server(),store=storage(),locks=lockManager();let release;
+diff --git a/ci/check-rest-auth.mjs b/ci/check-rest-auth.mjs
+--- a/ci/check-rest-auth.mjs
++++ b/ci/check-rest-auth.mjs
+@@ -30,70 +30,86 @@
+ const restoreToken=(await annualRestoreReview(existing,Object.fromEntries(Object.entries(validBackup).filter(([k])=>k!=='schemaVersion')),'A')).token;
+ const noopToken=(await annualRestoreReview(existing,existing,'A')).token;
+ function context({appCheck=null,idToken='synthetic-id',kind='cloud',overridePrepare=false,switchAt=null,restoreOutcome=null,storageFailure=false}={}){
+- const requests=[],trace=[],baselines=new Map([['user:key','old']]),cache=new Map([['fb2_A_key','cached'],['fb_key','legacy'],['theme','dark']]);let saved='old',root=existing,active={uid:'A'},cacheWrites=0,backups=[];
++ const requests=[],wire=[],trace=[],baselines=new Map([['user:key','old']]),cache=new Map([['fb2_A_key','cached'],['fb_key','legacy'],['theme','dark']]);let saved='old',root={...existing,_write_epoch_v1:7},epoch=7,active={uid:'A'},cacheWrites=0,backups=[];
+  const switchUser=()=>{active={uid:'B'};};
+  const ctx=vm.createContext({
+   restoreToken,noopToken,createAuthSession,exportBackupSnapshot,prepareRestoreBackup,restoreBackupAtomically,writeVerifiedCache,clearRestoredCache,readCloudState,saveCloudRecord,readMonthCasState,putMonthCasState,
+   tkRestoreDeepEqual,tkValidateBackupData,
+   navigator:{onLine:true},ac:()=>({auth:{currentUser:active}}),clearSensitiveLocalCache:()=>{},
+   getAuthTok:async()=>{if(switchAt==='id')switchUser();return idToken;},getAppCheckTok:async()=>{if(switchAt==='app')switchUser();return appCheck;},
+-  tkCloudPathUrl:()=> 'https://synthetic.invalid/key',S0:x=>'synthetic/'+x,pr:x=>x,Yue:{databaseURL:'https://synthetic.invalid'},Xue:'synthetic/root',
++  tkCloudPathUrl:(_key,token)=> 'https://synthetic.invalid/households/synthetic/data/key.json?auth='+token,S0:x=>'households/synthetic/data/'+x,pr:x=>x,Yue:{databaseURL:'https://synthetic.invalid'},Xue:'households/synthetic/data',
+   tkWriteBaselineKey:()=> 'user:key',tkCloudBaselines:baselines,tokLocalCacheKey:()=> 'fb2_'+active.uid+'_key',
+   localStorage:{get length(){return cache.size},key:i=>[...cache.keys()][i]??null,removeItem(k){trace.push('clear:'+k);cache.delete(k)},setItem(){cacheWrites++;}},sessionStorage:{setItem(k,v){trace.push('backup');if(storageFailure)throw Error('synthetic quota exceeded');backups.push([k,JSON.parse(v)]);}},backup:validBackup,
+   fetch:async(url,options)=>{
+-   requests.push({url,options});
++   wire.push({url,options});
++   const prefix='https://synthetic.invalid/households/synthetic',query='?auth=synthetic-id';
+    assert.equal(options.cache,'no-store');
+    assert.equal(options.headers['X-Firebase-AppCheck'],'synthetic-appcheck');
+-   const method=options.method||'GET';trace.push(method);
+-   if(method==='PUT'){assert.equal(options.headers['if-match'],'synthetic-etag');if(kind==='restore'){if(restoreOutcome==='conflict')return {ok:false,status:412};root=JSON.parse(options.body);if(restoreOutcome==='extra')root['tokuhara-extra-v1']='{}';if(restoreOutcome==='network')throw Error('synthetic connection lost');}else saved=JSON.parse(options.body);}
+-   else assert.equal(options.headers['X-Firebase-ETag'],'true');
+-   if(method==='PUT'&&switchAt==='put')switchUser();
+-   return {ok:true,status:200,headers:{get:key=>key==='ETag'?'synthetic-etag':null},json:async()=>{if(method==='GET'&&switchAt==='get')switchUser();return kind==='restore'?root:saved;}};
++   const method=options.method||'GET';
++   if([prefix+'/data/_write_epoch_v1.json'+query,prefix+'/payroll_history_anchor_v1.json'+query].includes(url)){
++    assert.equal(method,'GET');assert.equal(options.headers['X-Firebase-ETag'],undefined);
++    return {ok:true,json:async()=>url.includes('payroll_history_anchor_v1')?null:epoch};
++   }
++   requests.push({url,options});trace.push(method==='PATCH'?'PUT':method);
++   if(method==='PUT'){
++    assert.equal(kind,'restore');assert.equal(url,prefix+'/data.json'+query);assert.equal(options.headers['if-match'],'synthetic-etag');
++    if(restoreOutcome==='conflict')return {ok:false,status:412};
++    const next=JSON.parse(options.body);assert.equal(next._write_epoch_v1,epoch+1);root=next;epoch=next._write_epoch_v1;
++    if(restoreOutcome==='extra')root['tokuhara-extra-v1']='{}';if(restoreOutcome==='network')throw Error('synthetic connection lost');
++   }else if(method==='PATCH'){
++    assert.notEqual(kind,'restore');assert.equal(url,prefix+'/data.json'+query);assert.equal(options.headers['if-match'],undefined);
++    const patch=JSON.parse(options.body),keys=Object.keys(patch).filter(k=>k!=='_write_epoch_v1');assert.equal(keys.length,1);assert(['key','2026-01'].includes(keys[0]));assert.equal(patch._write_epoch_v1,epoch+1);saved=patch[keys[0]];epoch=patch._write_epoch_v1;
++   }else{
++    assert.equal(method,'GET');assert.equal(options.headers['X-Firebase-ETag'],'true');
++    assert(kind==='restore'?url===prefix+'/data.json'+query:[prefix+'/data/key.json'+query,prefix+'/data/2026-01.json'+query].includes(url));
++   }
++   if(method!=='GET'&&switchAt==='put')switchUser();
++   return {ok:true,status:200,headers:{get:key=>key==='ETag'?'synthetic-etag':null},json:async()=>{if(method==='GET'&&switchAt==='get')switchUser();return kind==='restore'?structuredClone(root):saved;}};
+   }
+  });
+  vm.runInContext(session+cloud+month+restore,ctx);
+  vm.runInContext('tkObserveAuthSession(ac().auth.currentUser)',ctx);
+- if(overridePrepare)vm.runInContext('tkPrepareRestoreBackup=async()=>({current:{data:{},etag:"synthetic-etag"},target:{x:"new"},url:"https://synthetic.invalid",appCheck:null})',ctx);
+- return {requests,backups,trace,baselines,cache,switchUser,cacheWrites:()=>cacheWrites,run:expr=>vm.runInContext(expr,ctx,{timeout:1000})};
++ if(overridePrepare)vm.runInContext('tkPrepareRestoreBackup=async()=>({current:{data:{_write_epoch_v1:7,"tokuhara-master-v2":"{}"},etag:"synthetic-etag"},target:{"tokuhara-master-v2":"{}",x:"new"},url:"https://synthetic.invalid",appCheck:null})',ctx);
++ return {requests,wire,backups,trace,baselines,cache,switchUser,cacheWrites:()=>cacheWrites,run:expr=>vm.runInContext(expr,ctx,{timeout:1000})};
+ }
+ const gets=['tkCloudGetState("key")','tkGetMonthCasState("2026-01")','tkPrepareRestoreBackup(backup)'];
+ for(const expr of gets){
+  const c=context();
+  await assert.rejects(()=>c.run(expr),/App Check/);
+- assert.equal(c.requests.length,0,'Missing App Check must stop before fetch');
+- const empty=context({appCheck:''});await assert.rejects(()=>empty.run(expr),/App Check/);assert.equal(empty.requests.length,0);
++ assert.equal(c.wire.length,0,'Missing App Check must stop before fetch');
++ const empty=context({appCheck:''});await assert.rejects(()=>empty.run(expr),/App Check/);assert.equal(empty.wire.length,0);
+  const d=context({idToken:null,appCheck:'synthetic-appcheck'});
+- await assert.rejects(()=>d.run(expr));assert.equal(d.requests.length,0);
++ await assert.rejects(()=>d.run(expr));assert.equal(d.wire.length,0);
+ }
+ for(const expr of ['tkCloudCasSave("key","new")','tkPutMonthCasState({etag:"synthetic-etag",url:"https://synthetic.invalid"},"new")','tkRestoreBackupAtomically(backup,restoreToken)']){
+  const c=context({overridePrepare:expr.startsWith('tkRestore')});
+- await assert.rejects(()=>c.run(expr),/App Check/);assert.equal(c.requests.length,0);
++ await assert.rejects(()=>c.run(expr),/App Check/);assert.equal(c.wire.length,0);
+ }
+ // Verify the separate non-month PUT guard even if a state provider is substituted.
+ const stale=context();
+ stale.run('tkCloudGetState=async()=>({raw:"old",etag:"synthetic-etag",url:"https://synthetic.invalid",appCheck:null})');
+-await assert.rejects(()=>stale.run('tkCloudCasSave("key","new")'),/App Check/);assert.equal(stale.requests.length,0);
++await assert.rejects(()=>stale.run('tkCloudCasSave("key","new")'),/App Check/);assert.equal(stale.wire.length,0);
+ const ok={appCheck:'synthetic-appcheck'};
+-const c=context(ok);await c.run('tkCloudCasSave("key","new")');assert.equal(c.requests.length,3);
+-const m=context(ok);await m.run('tkGetMonthCasState("2026-01").then(state=>tkPutMonthCasState(state,"new"))');assert.equal(m.requests.length,2);
++const c=context(ok);await c.run('tkCloudCasSave("key","new")');assert.equal(c.requests.length,3);assert.deepEqual(c.wire.map(r=>r.options.method||'GET'),['GET','GET','GET','PATCH','GET','GET','GET']);
++const m=context(ok);await m.run('tkGetMonthCasState("2026-01").then(state=>tkPutMonthCasState(state,"new"))');assert.equal(m.requests.length,2);assert.deepEqual(m.wire.map(r=>r.options.method||'GET'),['GET','GET','GET','PATCH']);
+ const unreviewed=context({...ok,kind:'restore'});await assert.rejects(()=>unreviewed.run('tkRestoreBackupAtomically(backup)'),/復元テスト/);assert.equal(unreviewed.requests.length,0);
+-const r=context({...ok,kind:'restore'});await r.run('tkRestoreBackupAtomically(backup,restoreToken)');assert.equal(r.requests.length,3);
++const r=context({...ok,kind:'restore'});await r.run('tkRestoreBackupAtomically(backup,restoreToken)');assert.equal(r.requests.length,3);assert.deepEqual(r.wire.map(r=>r.options.method||'GET'),['GET','GET','GET','PUT','GET','GET','GET']);
+ assert.deepEqual(r.trace,['GET','backup','PUT','GET','clear:fb_key','clear:fb2_A_key']);
+ assert.equal(r.baselines.size,0);assert.deepEqual([...r.cache],[['theme','dark']]);
+ assert.equal(r.backups.length,1);assert.equal(r.backups[0][0],'tokuhara_pre_restore_backup');
+-assert.deepEqual(JSON.parse(r.requests[1].options.body),Object.fromEntries(Object.entries(validBackup).filter(([k])=>k!=='schemaVersion')));
++assert.deepEqual(JSON.parse(r.requests[1].options.body),{...Object.fromEntries(Object.entries(validBackup).filter(([k])=>k!=='schemaVersion')),_write_epoch_v1:8});
+ const quota=context({...ok,kind:'restore',storageFailure:true});
+ await assert.rejects(()=>quota.run('tkRestoreBackupAtomically(backup,restoreToken)'),/quota exceeded/);
+-assert.deepEqual(quota.trace,['GET','backup']);assert.equal(quota.requests.length,1);
++assert.deepEqual(quota.trace,['GET','backup']);assert.equal(quota.requests.length,1);assert.equal(quota.wire.length,3);
+ assert.equal(quota.baselines.size,1);assert.equal(quota.cache.size,3);
+ // Identical restore must not send a PUT or write a pre-restore backup.
+ const noop=context({...ok,kind:'restore'});
+ await noop.run('tkRestoreBackupAtomically('+JSON.stringify({schemaVersion:1,...existing})+',noopToken)');
+-assert.equal(noop.requests.length,1);assert.equal(noop.backups.length,0);assert.equal(noop.cacheWrites(),0);
++assert.equal(noop.requests.length,1);assert.equal(noop.wire.length,3);assert.equal(noop.backups.length,0);assert.equal(noop.cacheWrites(),0);
+ // A UID change while credentials are obtained prevents all three initial REST reads.
+ for(const expr of gets)for(const switchAt of ['id','app']){
+  const t=context({...ok,switchAt});
+- await assert.rejects(()=>t.run(expr),/認証状態/);assert.equal(t.requests.length,0);
++ await assert.rejects(()=>t.run(expr),/認証状態/);assert.equal(t.wire.length,0);
+ }
+ // A UID change while the GET body is being decoded prevents all writes.
+ for(const [expr,kind] of [['tkCloudCasSave("key","new")','cloud'],['tkGetMonthCasState("2026-01").then(state=>tkPutMonthCasState(state,"new"))','cloud'],['tkRestoreBackupAtomically(backup,restoreToken)','restore']]){
+@@ -103,7 +119,7 @@
+ // An already obtained month state cannot be used after switching users.
+ const old=context(ok);const oldState=await old.run('tkGetMonthCasState("2026-01")');
+ old.run('globalThis.oldState='+JSON.stringify(oldState));old.switchUser();
+-await assert.rejects(()=>old.run('tkPutMonthCasState(oldState,"new")'),/認証状態/);assert.equal(old.requests.length,1);
++await assert.rejects(()=>old.run('tkPutMonthCasState(oldState,"new")'),/認証状態/);assert.equal(old.requests.length,1);assert.equal(old.wire.length,3);
+ // An in-flight PUT may have reached the server: reject without another read or cache write.
+ for(const [expr,kind] of [['tkCloudCasSave("key","new")','cloud'],['tkGetMonthCasState("2026-01").then(state=>tkPutMonthCasState(state,"new"))','cloud'],['tkRestoreBackupAtomically(backup,restoreToken)','restore']]){
+  const t=context({...ok,kind,switchAt:'put'});
+@@ -113,7 +129,7 @@
+ for(const [restoreOutcome,expectedCount,message] of [['conflict',2,/別端末/],['network',2,/反映済みの可能性/],['extra',3,/読戻し検証/]]){
+  const t=context({...ok,kind:'restore',restoreOutcome});
+  await assert.rejects(()=>t.run('tkRestoreBackupAtomically(backup,restoreToken)'),message);
+- assert.equal(t.requests.length,expectedCount);assert.equal(t.backups.length,1);
++ assert.equal(t.requests.length,expectedCount);assert.equal(t.wire.length,expectedCount===3?7:4);assert.equal(t.backups.length,1);
+  assert.equal(t.baselines.size,1);assert.equal(t.cache.size,3);assert(!t.trace.some(s=>s.startsWith('clear:')));
+  assert.equal(t.backups[0][1]['tokuhara-month-2026-01-v2'],existing['tokuhara-month-2026-01-v2']);
+ }
+diff --git a/ci/check-backup.mjs b/ci/check-backup.mjs
+--- a/ci/check-backup.mjs
++++ b/ci/check-backup.mjs
+@@ -29,7 +29,7 @@
+  'tokuhara-addons-advance-donation-v1':JSON.stringify({schema:2,advances:[],donations:[]}),
+  'tokuhara-init-v2':'1','tokuhara-future-extension-v1':'{}'
+ };
+-function setup({data=root,online=true,id='synthetic-id',app='synthetic-app',etag='synthetic-etag',status=200,switchAt=null}={}){
++function setup({data=root,online=true,id='synthetic-id',app='synthetic-app',etag='synthetic-etag',status=200,switchAt=null,epoch=7,after=epoch,anchors=null}={}){
+  let active={uid:'A'};const requests=[];
+  const switchUser=()=>{active={uid:'B'};};
+  const ctx=vm.createContext({
+@@ -41,27 +41,35 @@
+   getAppCheckTok:async()=>{if(switchAt==='app')switchUser();return app;},
+   fetch:async(url,options)=>{
+    requests.push({url,options});
+-   assert.equal(url,'https://synthetic.invalid/households/synthetic/data.json?auth=synthetic-id');
++   const prefix='https://synthetic.invalid/households/synthetic',query='?auth=synthetic-id';
++   if(url===prefix+'/payroll_history_anchor_v1.json'+query||url===prefix+'/data/_write_epoch_v1.json'+query){
++    assert.deepEqual(options,{method:'GET',headers:{'X-Firebase-AppCheck':'synthetic-app'},cache:'no-store'});
++    return {ok:true,json:async()=>url.includes('payroll_history_anchor_v1')?anchors:after};
++   }
++   assert.equal(url,prefix+'/data.json'+query);
+    assert.equal(options.method||'GET','GET');assert.equal(options.cache,'no-store');
+    assert.equal(options.headers['X-Firebase-AppCheck'],'synthetic-app');assert.equal(options.headers['X-Firebase-ETag'],'true');
+-   return {ok:status===200,status,headers:{get:()=>etag},json:async()=>{if(switchAt==='body')switchUser();return structuredClone(data);}};
++   return {ok:status===200,status,headers:{get:()=>etag},json:async()=>{if(switchAt==='body')switchUser();return structuredClone(data&&typeof data==='object'&&!Array.isArray(data)&&epoch!==undefined?{...data,_write_epoch_v1:epoch}:data);}};
+   }
+  });
+  vm.runInContext(session+source,ctx);vm.runInContext('tkObserveAuthSession(ac().auth.currentUser)',ctx);
+  return {requests,run:expr=>vm.runInContext(expr,ctx,{timeout:1000})};
+ }
+ const normal=setup();const backup=await normal.run('tkExportBackupSnapshot()');
+-assert.equal(normal.requests.length,1);assert.equal(backup.schemaVersion,1);assert.equal(backup._version,2);assert(Number.isFinite(Date.parse(backup._date)));
++assert.equal(normal.requests.length,3);assert.equal(backup.schemaVersion,1);assert.equal(backup._version,2);assert(Number.isFinite(Date.parse(backup._date)));
+ assert.deepEqual(Object.fromEntries(Object.entries(backup).filter(([k])=>!k.startsWith('_')&&k!=='schemaVersion')),root);
+-assert.equal(backup._autoBackupBefore,undefined);
++assert.equal(backup._autoBackupBefore,undefined);assert(!Object.hasOwn(backup,'_write_epoch_v1'));
++for(const opts of [{epoch:null},{epoch:'7'},{after:8},{anchors:{'unexpected':{generation:1,digest:'a'.repeat(64)}}}]){
++ const t=setup(opts);await assert.rejects(()=>t.run('tkExportBackupSnapshot()'));assert(t.requests.length===1||t.requests.length===3);
++}
+ const pre=await normal.run('tkExportBackupSnapshot({_autoBackupBefore:true})');assert.equal(pre._autoBackupBefore,true);
+ const target=await normal.run('tkPrepareRestoreBackup('+JSON.stringify(backup)+')');
+-assert.deepEqual(JSON.parse(JSON.stringify(target.target)),root);assert.equal(normal.requests.length,3);
++assert.deepEqual(JSON.parse(JSON.stringify(target.target)),{...root,_write_epoch_v1:7});assert.equal(normal.requests.length,9);
+ for(const options of [{online:false},{id:null},{app:null},{switchAt:'id'},{switchAt:'app'}]){
+  const t=setup(options);await assert.rejects(()=>t.run('tkExportBackupSnapshot()'));assert.equal(t.requests.length,0);
+ }
+ for(const options of [{etag:null},{status:403},{switchAt:'body'},{data:null},{data:[]},{data:{}},{data:{'tokuhara-master-v2':root['tokuhara-master-v2']}},{data:{...root,'tokuhara-master-v2':'{}'}},{data:{...root,'tokuhara-month-2026-13-v2':'{}'}},{data:{...root,'personal_2026-02_sae':'{}'}},{data:{...root,'tokuhara-future-extension-v1':'bad'}},{data:{...root,'unknown':'{}'}},{data:{...root,'tokuhara-future-extension-v1':{}}}]){
+- const t=setup(options);await assert.rejects(()=>t.run('tkExportBackupSnapshot()'));assert.equal(t.requests.length,1);
++ const t=setup(options);await assert.rejects(()=>t.run('tkExportBackupSnapshot()'));assert.equal(t.requests.length,options.etag===null||options.status===403||options.switchAt==='body'||options.data===null||Array.isArray(options.data)?1:3);
+ }
+ // Shared structural validation must reject invalid known records before a restore GET.
+ for(const [key,value] of [
+@@ -75,19 +83,19 @@
+ ]){
+  const bad={...backup,[key]:value};
+  const t=setup();await assert.rejects(()=>t.run('tkPrepareRestoreBackup('+JSON.stringify(bad)+')'));assert.equal(t.requests.length,0);
+- const e=setup({data:{...root,[key]:value}});await assert.rejects(()=>e.run('tkExportBackupSnapshot()'));assert.equal(e.requests.length,1);
++ const e=setup({data:{...root,[key]:value}});await assert.rejects(()=>e.run('tkExportBackupSnapshot()'));assert.equal(e.requests.length,3);
+ }
+ const partialFlag=setup();await assert.rejects(()=>partialFlag.run('tkPrepareRestoreBackup('+JSON.stringify({...backup,_addonBackupStatus:'incomplete'})+')'));assert.equal(partialFlag.requests.length,0);
+ for(const key of ['tokuhara-locked-v1','tokuhara-events-v1','tokuhara-addons-advance-donation-v1','tokuhara-asset-master-v1','personal_2026-01_tocchan']){
+  const partial={...backup};delete partial[key];const t=setup();
+- await assert.rejects(()=>t.run('tkPrepareRestoreBackup('+JSON.stringify(partial)+')'),/既存データのキー/);assert.equal(t.requests.length,1);
++ await assert.rejects(()=>t.run('tkPrepareRestoreBackup('+JSON.stringify(partial)+')'),/既存データのキー/);assert.equal(t.requests.length,3);
+ }
+ // Unrecognized extension absent in an older file is preserved, not deleted.
+ const legacy={...backup};delete legacy['tokuhara-future-extension-v1'];
+ const older=setup();const preserved=await older.run('tkPrepareRestoreBackup('+JSON.stringify(legacy)+')');
+ assert.equal(preserved.target['tokuhara-future-extension-v1'],root['tokuhara-future-extension-v1']);
+ assert(html.includes('const k=async m=>tkExportBackupSnapshot(m),g=async()=>{'));
+-console.log('PASS: one authenticated root read, all stored months/extensions retained, backup round trip, incomplete/malformed/auth-changing reads rejected');
++console.log('PASS: authenticated root read with index and epoch verification, all stored months/extensions retained, backup round trip, incomplete/malformed/auth-changing reads rejected');
+ 
+ for(const probe of [true,123,"ping",{timestamp:1}]){
+  const past='personal_2025-10_tocchan';
+@@ -97,7 +105,7 @@
+  assert.equal(file[past],data[past]);
+  assert(!Object.hasOwn(file,'_diagnostic_ping_v1'));
+  const plan=await sim.run('tkPrepareRestoreBackup('+JSON.stringify({...file,_diagnostic_ping_v1:"tamper"})+')');
+- assert.deepEqual(plan.target,data);
++ assert.deepEqual(plan.target,{...data,_write_epoch_v1:7});
+  delete file[past];
+  await assert.rejects(()=>sim.run('tkPrepareRestoreBackup('+JSON.stringify(file)+')'),/既存データのキー/);
+  for(const bad of [{_diagnostic_ping_v2:true},{[past]:'invalid'}]){
+diff --git a/ci/check-backup-generation.mjs b/ci/check-backup-generation.mjs
+--- a/ci/check-backup-generation.mjs
++++ b/ci/check-backup-generation.mjs
+@@ -21,9 +21,13 @@
+  [lock]:'["2026-12"]',
+  'tokuhara-addons-advance-donation-v1':'{"schema":2,"advances":[],"donations":[]}'
+ };
+-const rootFixture=data=>({households:{tokuhara_family_v1:{data:{...data,_diagnostic_ping_v1:'probe'}},other:{data:'excluded'}}});
++const rootFixture=data=>({households:{tokuhara_family_v1:{data:{...data,_write_epoch_v1:7,_diagnostic_ping_v1:'probe'}},other:{data:'excluded'}}});
+ const encode=data=>gzipSync(Buffer.from(JSON.stringify(rootFixture(data))));
+ const backup=nativeHousehold(encode(current),{capturedAt:testTime,validate});
++assert(!Object.hasOwn(backup,'_write_epoch_v1'));
++const legacyNative=rootFixture(current);delete legacyNative.households.tokuhara_family_v1.data._write_epoch_v1;
++assert.deepEqual(nativeHousehold(gzipSync(Buffer.from(JSON.stringify(legacyNative))),{capturedAt:testTime,validate}),backup);
++const invalidNative=rootFixture(current);invalidNative.households.tokuhara_family_v1.data._write_epoch_v1='7';assert.throws(()=>nativeHousehold(gzipSync(Buffer.from(JSON.stringify(invalidNative))),{capturedAt:testTime,validate}),/INVALID_HISTORY_INDEX/);
+ assert(equal(Object.fromEntries(Object.entries(backup).filter(([k])=>k!=='schemaVersion'&&!k.startsWith('_'))),current));
+ assert.throws(()=>nativeHousehold(gzipSync(Buffer.from('{}')),{capturedAt:testTime,validate}),/HOUSEHOLD_MISSING/);
+ assert.throws(()=>nativeHousehold(Buffer.from([31,139,0,0]),{capturedAt:testTime,validate}),/INVALID_GZIP/);
+@@ -78,22 +82,24 @@
+ assert.equal(backupHealth({lastVerifiedAt:testTime,now:new Date(testTime),notificationOk:false}),'NOTIFICATION_FAILED');
+ // Restore drill uses actual production transport with a synthetic in-memory database and explicit endpoint guard.
+ const recovered=(await unseal(before,{expectedId:ticket.id,expectedHash:ticket.sha256,validate,equal,unwrapKey})).backup;
+-let db={...current,[month]:'{"variableExpenses":[]}',[lock]:'[]',_diagnostic_ping_v1:'live-probe'},etag=1,put=0,pre=null;
+-const url='https://synthetic.invalid/household.json';
++let db={...current,[month]:'{"variableExpenses":[]}',[lock]:'[]',_diagnostic_ping_v1:'live-probe',_write_epoch_v1:7},etag=1,put=0,pre=null;
++const prefix='https://synthetic.invalid/households/synthetic',url=prefix+'/data.json';
+ const tkRequireReadSession=()=> 'synthetic-user';
+ const request=async (u,opts)=>{
++ assert.equal(opts.headers['X-Firebase-AppCheck'],'synthetic-appcheck');assert.equal(opts.cache,'no-store');
++ if(u===prefix+'/payroll_history_anchor_v1.json'||u===prefix+'/data/_write_epoch_v1.json'){assert.equal(opts.method,'GET');assert.equal(opts.headers['X-Firebase-ETag'],undefined);return {ok:true,json:async()=>u.endsWith('payroll_history_anchor_v1.json')?null:db._write_epoch_v1};}
+  assert.equal(u,url);
+  if(opts.method==='PUT'){
+   if(opts.headers['if-match']!==String(etag))return {status:412,ok:false};
+-  put++;db=JSON.parse(opts.body);etag++;return {ok:true,status:200};
++  const next=JSON.parse(opts.body);assert.equal(next._write_epoch_v1,db._write_epoch_v1+1);put++;db=next;etag++;return {ok:true,status:200};
+  }
+  return {ok:true,status:200,headers:{get:()=>String(etag)},json:async()=>structuredClone(db)};
+ };
+ const tkPrepareRestoreBackup=b=>prepareRestoreBackup(b,{tkRequireReadSession,getAuthTok:async()=> 'synthetic-token',getAppCheckTok:async()=> 'synthetic-appcheck',rootUrl:()=>url,request,tkValidateBackupData:validate});
+ const restoreDeps={tkRequireReadSession,tkPrepareRestoreBackup,tkRestoreDeepEqual:equal,writePreRestoreBackup:s=>{pre=JSON.parse(s)},request,tkCloudBaselines:new Map(),clearCache(){}};
+ await restoreBackupAtomically(recovered,restoreDeps);
+-assert.equal(put,1);assert.equal(pre[lock],'[]');assert.equal(db[lock],current[lock]);
+-assert(equal(db,{...current,_diagnostic_ping_v1:'live-probe'}));
++assert.equal(put,1);assert.equal(pre[lock],'[]');assert(!Object.hasOwn(pre,'_write_epoch_v1'));assert.equal(db[lock],current[lock]);
++assert(equal(db,{...current,_diagnostic_ping_v1:'live-probe',_write_epoch_v1:8}));
+ assert(equal(calculateHouseholdTotals(JSON.parse(db['tokuhara-master-v2']),JSON.parse(db[month])),calculateHouseholdTotals(JSON.parse(current['tokuhara-master-v2']),JSON.parse(current[month]))));
+ await restoreBackupAtomically(recovered,restoreDeps);assert.equal(put,1);
+ const generations=Array.from({length:800},(_,i)=>({id:String(i),capturedAt:new Date(Date.UTC(2026,11,18-i,2)).toISOString(),verified:true}));
+diff --git a/ci/payroll-import/check-annual-backup.mjs b/ci/payroll-import/check-annual-backup.mjs
+--- a/ci/payroll-import/check-annual-backup.mjs
++++ b/ci/payroll-import/check-annual-backup.mjs
+@@ -1,4 +1,5 @@
+ import assert from 'node:assert/strict';
++import {createHash} from 'node:crypto';
+ import fs from 'node:fs';
+ import os from 'node:os';
+ import path from 'node:path';
+@@ -33,12 +34,36 @@
+  base['personal_2026-12_tocchan']=json({expenses:[],income:100000});
+  const snapshot=data=>({...data,schemaVersion:1,_version:2,_date:now});
+  let live={...base,[k]:json(latest),[k2]:json(b),'tokuhara-other-extension-v1':json({test:true}),_diagnostic_ping_v1:'probe'},uid='fixture',etag=1,writes=0,pre=null,failRace=false,cleared=0;
+- const deps={tkRequireReadSession:expected=>{if(expected&&uid!==expected)throw Error('auth');return uid;},isOffline:()=>false,getAuthTok:async()=>uid,getAppCheckTok:async()=> 'fixture-token',rootUrl:token=>'loopback:'+token,tkValidateBackupData,request:async(url,opts)=>{
+-  assert.equal(url,'loopback:fixture');assert.equal(opts.headers['X-Firebase-AppCheck'],'fixture-token');
+-  if(opts.method==='PUT'){assert.equal(opts.headers['if-match'],'"'+etag+'"');if(failRace)return {status:412,ok:false};live=JSON.parse(opts.body);etag++;writes++;}
++ const epoch='_write_epoch_v1',index='payroll_history_anchor_v1',prefix='https://synthetic.invalid/households/synthetic',rootURL=prefix+'/data.json';
++ const hash=raw=>createHash('sha256').update(raw).digest('hex');
++ live[epoch]=7;let anchors={};const wire=[];
++
++ const deps={tkRequireReadSession:expected=>{if(expected&&uid!==expected)throw Error('auth');return uid;},isOffline:()=>false,getAuthTok:async()=>uid,getAppCheckTok:async()=> 'fixture-token',rootUrl:token=>{assert.equal(token,'fixture');return rootURL;},tkValidateBackupData,request:async(url,opts)=>{
++  wire.push([url,opts.method||'GET']);assert.equal(opts.headers['X-Firebase-AppCheck'],'fixture-token');assert.equal(opts.cache,'no-store');
++  if(url===prefix+'/'+index+'.json'||url===prefix+'/data/'+epoch+'.json'){
++   assert.equal(opts.method,'GET');assert.equal(opts.headers['X-Firebase-ETag'],undefined);
++   return {ok:true,json:async()=>structuredClone(url.includes(index)?(Object.keys(anchors).length?anchors:null):live[epoch])};
++  }
++  if(opts.method==='PATCH'){
++   assert.equal(url,prefix+'.json');assert.equal(opts.headers['if-match'],undefined);const patch=JSON.parse(opts.body),generation=patch['data/'+epoch];assert.equal(generation,live[epoch]+1);
++   if(failRace)return {status:403,ok:false};
++   const next={...live},added={};
++   for(const [key,value] of Object.entries(patch)){
++    if(key.startsWith('data/'))next[key.slice(5)]=value;
++    else {assert(key.startsWith(index+'/'));const ledger=key.slice(index.length+1);assert(!Object.hasOwn(anchors,ledger));added[ledger]=value;}
++   }
++   const keys=Object.keys(next).filter(k=>k.startsWith('tokuhara-payroll-annual-ledger-')&&!Object.hasOwn(live,k));
++   assert.deepEqual(Object.keys(added).sort(),keys.sort());
++   for(const k of keys)assert.deepEqual(added[k],{generation,digest:hash(next[k])});
++   for(const k of Object.keys(anchors))assert.equal(next[k],live[k]);
++   live=next;Object.assign(anchors,added);etag++;writes++;return {ok:true,status:200};
++  }
++  assert.equal(url,rootURL);
++  if(opts.method==='PUT'){assert.equal(opts.headers['if-match'],'"'+etag+'"');if(failRace)return {status:412,ok:false};const next=JSON.parse(opts.body);assert.equal(next[epoch],live[epoch]+1);for(const k of Object.keys(anchors))assert.equal(next[k],live[k]);live=next;etag++;writes++;}
++  else assert.equal(opts.headers['X-Firebase-ETag'],'true');
+   return {ok:true,status:200,headers:{get:()=>'"'+etag+'"'},json:async()=>structuredClone(live)};
+  }};
+- const exported=await exportBackupSnapshot({},deps);assert.equal(exported[k],json(latest));assert.equal(exported[k2],json(b));assert.equal(exported._diagnostic_ping_v1,undefined);
++ const exported=await exportBackupSnapshot({},deps);assert.equal(exported[k],json(latest));assert.equal(exported[k2],json(b));assert.equal(exported._diagnostic_ping_v1,undefined);assert(!Object.hasOwn(exported,epoch));assert.deepEqual(wire.map(([url])=>url),[rootURL,prefix+'/'+index+'.json',prefix+'/data/'+epoch+'.json']);
+  const {key}=await createRecoveryMaterial(),scope='staging:fixture';
+  const sealed=await sealLocalBackup(exported,key,{scope});
+  assert(!new TextDecoder().decode(sealed.bytes).includes('7654321'));
+@@ -62,12 +87,12 @@
+  const fresh=(await prepareRestoreBackup(old,deps)).annualReview;
+  failRace=true;await assert.rejects(()=>restore(old,fresh.token),/別端末/);assert.equal(writes,0);failRace=false;
+  const before=live[k];await restore(old,fresh.token);assert.equal(writes,1);assert.equal(live[k],json(a));assert.equal(pre[k],before);assert.equal(live['tokuhara-other-extension-v1'],json({test:true}));assert.equal(live._diagnostic_ping_v1,'probe');assert.equal(cleared,1);
+- live={...base};assert.equal((await prepareRestoreBackup(snapshot(base),deps)).annualReview.summary.records,0);
++ live={...base,[epoch]:live[epoch]};assert.equal((await prepareRestoreBackup(snapshot(base),deps)).annualReview.summary.records,0);
+  await restore(snapshot(base),(await prepareRestoreBackup(snapshot(base),deps)).annualReview.token);assert.equal(writes,1);
+  const pk='personal_2026-12_tocchan',basic={income:100000,grossIncome:120000,expenses:[]};
+  const detail=createDetail({...detailDraft(null),incomeTax: '0',socialInsurance:'20000'},'salary','2026-12',basic,now);
+  const extended={...basic,payrollDetailsV1:{salary:detail,bonus:null}};
+- live={...base,[pk]:json(extended)};
++ live={...base,[pk]:json(extended),[epoch]:live[epoch]};
+  const detailBackup=await exportBackupSnapshot({},deps),detailSealed=await sealLocalBackup(detailBackup,key,{scope});
+  assert.deepEqual(await unsealLocalBackup(detailSealed.bytes,key,{expectedScope:scope}),detailBackup);
+  assert.throws(()=>tkValidateBackupData({...base,[pk]:json({...extended,payrollDetailsV1:{salary:{...detail,sourcePdf:'no'},bonus:null}})}));
+@@ -82,7 +107,7 @@
+  const ledger1={...base,[firstPlan.key]:firstPlan.raw};
+  const secondPlan=planAnnualAppend(await readAnnualLedger(ledger1,2026,'tocchan'),latest,2026,'tocchan');
+  const ledger2={...ledger1,[secondPlan.key]:secondPlan.raw};
+- live={...ledger2};etag++;
++ live={...ledger2,[epoch]:live[epoch]};anchors={[firstPlan.key]:{generation:1,digest:hash(firstPlan.raw)},[secondPlan.key]:{generation:2,digest:hash(secondPlan.raw)}};etag++;
+  const ledgerExport=await exportBackupSnapshot({},deps);
+  assert.equal(ledgerExport[secondPlan.key],secondPlan.raw);
+  const ledgerEncrypted=await sealLocalBackup(ledgerExport,key,{scope});
+@@ -90,7 +115,7 @@
+  for(const older of [snapshot(base),snapshot(ledger1),snapshot(ledger2)]){
+   const plan=await prepareRestoreBackup(older,deps);
+   assert.equal(plan.annualReview.summary.records,1);assert.equal(plan.annualReview.summary.rollback,0);
+-  assert.deepEqual(plan.target,ledger2);
++  assert.deepEqual(plan.target,{...ledger2,[epoch]:live[epoch]});
+   await restore(older,plan.annualReview.token);
+  }
+  assert.equal(writes,1);
+@@ -99,8 +124,15 @@
+  await assert.rejects(()=>prepareRestoreBackup(snapshot({...base,[secondPlan.key]:secondPlan.raw}),deps),/欠落/);
+  assert.throws(()=>tkValidateBackupData({...base,'tokuhara-payroll-annual-ledger-invalid':firstPlan.raw}));
+  await assert.rejects(()=>prepareRestoreBackup(snapshot({...ledger2,[k]:json(a)}),deps),/混在/);
+- live={...base,[secondPlan.key]:secondPlan.raw};await assert.rejects(()=>exportBackupSnapshot({},deps),/欠落/);
+- assert.equal(writes,1);
++ const thirdPlan=planAnnualAppend(await readAnnualLedger(ledger2,2026,'tocchan'),updateAnnual(latest,{type:'coverage',coverage:'partial'},now),2026,'tocchan');
++ const extra=snapshot({...ledger2,[thirdPlan.key]:thirdPlan.raw}),thirdReview=(await prepareRestoreBackup(extra,deps)).annualReview,priorEpoch=live[epoch];
++ failRace=true;await assert.rejects(()=>restore(extra,thirdReview.token),/HTTP 403/);assert.equal(writes,1);assert.equal(live[epoch],priorEpoch);assert(!Object.hasOwn(anchors,thirdPlan.key));failRace=false;
++ await restore(extra,thirdReview.token);assert.equal(writes,2);assert.equal(live[epoch],priorEpoch+1);assert.equal(live[thirdPlan.key],thirdPlan.raw);assert.deepEqual(anchors[thirdPlan.key],{generation:live[epoch],digest:hash(thirdPlan.raw)});
++ const tampered=anchors[thirdPlan.key];anchors[thirdPlan.key]={...tampered,digest:'0'.repeat(64)};
++ await assert.rejects(()=>exportBackupSnapshot({},deps),/照合値/);anchors[thirdPlan.key]=tampered;
++ delete live[thirdPlan.key];await assert.rejects(()=>exportBackupSnapshot({},deps),/欠落/);
++ assert.equal(writes,2);
++ console.log('PASS: guard index append, generation race rejection, missing/corrupt history detected');
+  console.log('PASS: actual restore union/preview, encrypted ledger roundtrip, history gaps, overlap conflicts and old-format collision; no writes for identical target');
+  console.log('PASS: annual JSON/encrypted backup, old-reader compatibility, strict schema, missing-key guard, restore preview identity, changed snapshot, CAS, and readback');
+ }finally{fs.rmSync(temp,{recursive:true,force:true});}

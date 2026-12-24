@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {adaptReleaseTests} from './adapt-release-tests.mjs';
+import {adaptGuardedReleaseTests} from './adapt-guarded-release-tests.mjs';
 import {integrateMonthly} from './integrate-monthly.mjs';
 import {integrateAnnual} from './integrate-annual.mjs';
 import {integrateBackupHtml,integrateBackupIntegrity,integrateBackupTransport} from './integrate-annual-backup.mjs';
@@ -143,6 +144,7 @@ try{
  prep=once(prep,`+hashes.map(m=>"'"+sri(m[2])+"'").join(' ');`,`+hashes.map(m=>"'"+sri(m[2])+"'").join(' ')+" '${sandboxScriptHash}'";`);
  write('ci/prepare-release-shell.mjs',prep);
  adaptReleaseTests(work);
+ if(guarded)adaptGuardedReleaseTests(work);
  run(process.execPath,[path.join(work,'ci/prepare-release-shell.mjs'),work,version]);
  if(guarded){
   fs.writeFileSync(path.join(work,'GUARDED-DEVELOPMENT-ONLY.txt'),'LOCAL ONLY. Rules activation, archive integration and production acceptance are incomplete. Do not deploy.\n');
