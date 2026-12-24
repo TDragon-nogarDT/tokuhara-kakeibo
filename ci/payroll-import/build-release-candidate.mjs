@@ -96,6 +96,16 @@ try{
  run(path.join(esDir,'package/bin/esbuild'),[path.join(assetDir,'entry.mjs'),'--bundle','--format=esm','--platform=browser','--target=chrome140','--minify','--legal-comments=inline','--outfile='+path.join(work,'payroll-feature.mjs')]);
  const consolidate=s=>s.replace(/import \{([^}]+)\} from "\.\/payroll-import\/[^"]+\.mjs";\n/g,(_,names)=>'import {'+names+'} from "./payroll-feature.mjs";\n');
  let html=integrateBackupHtml(integrateAnnual(integrateMonthly(read('index.html'),{enableDetails:true,useLedger:true}),{useLedger:true,useMonthlyLedger:true}));
+ // Both expense editors share a fixed modal. Mount it at body level so
+ // animated/transformed tab containers and bottom navigation cannot clip it.
+ const expenseStart=html.indexOf('function tkExpenseFormLayout('),expenseEnd=html.indexOf('\nfunction ',expenseStart+1);
+ assert(expenseStart>=0&&expenseEnd>expenseStart&&html.includes('var QM=oC.exports'));
+ let expense=html.slice(expenseStart,expenseEnd);
+ expense=once(expense,'return u.jsxs(A.Fragment,{children:[\nu.jsx("div",{style:{position:"fixed",inset:0,','return QM.createPortal(u.jsxs(A.Fragment,{children:[\nu.jsx("div",{className:"tk-expense-overlay",style:{position:"fixed",inset:0,');
+ expense=once(expense,'role:"dialog","aria-label":dialogLabel','role:"dialog","aria-modal":true,"aria-label":dialogLabel');
+ assert(expense.trimEnd().endsWith(']});}'));
+ expense=expense.replace(/\]\}\);\}\s*$/,'] }),document.body); }\n');
+ html=html.slice(0,expenseStart)+expense+html.slice(expenseEnd);
  // Initial annual creation writes are allowed solely on the synthetic staging
  // origin. Production release is intentionally not capable of this write.
  html=once(html,'saveExpected:(key,expected,raw,uid)=>{tkRequireReadSession(uid);','saveExpected:(key,expected,raw,uid)=>{if(!window.APP_VERSION.endsWith("-STAGING")||!["https://tokuhara-kakeibo-staging.web.app","https://tokuhara-kakeibo-staging.firebaseapp.com","http://127.0.0.1:8787","http://localhost:8787"].includes(location.origin))throw Error("年次登録は検証環境のみ");tkRequireReadSession(uid);');

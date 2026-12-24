@@ -7,6 +7,7 @@ on:
       - 'ci/payroll-import/write-epoch-prototype.mjs'
       - 'ci/payroll-import/history-anchors.mjs'
       - 'ci/payroll-import/guarded-migration.mjs'
+      - 'ci/payroll-import/guarded-recovery.mjs'
       - 'ci/payroll-import/check-guarded-migration.mjs'
       - 'ci/payroll-import/check-history-anchors.mjs'
       - 'ci/payroll-import/epoch-leaf-transport.mjs'

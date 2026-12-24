@@ -57,7 +57,7 @@ function context({appCheck`],
   ["assert.equal(await (await p).text(),'cached:'+resolve(url));","if(resolve(url)===sandboxUrl)assert.deepEqual(Buffer.from(await (await p).arrayBuffer()),sandboxBytes);else assert.equal(await (await p).text(),'cached:'+resolve(url));"],
   ["assert.equal(normal.requests.length,0,'Warm shell must not re-fetch static bytes');","assert.equal(normal.requests.length,0,'Warm shell must not re-fetch static bytes');\nnormal.entries.set(sandboxUrl,new Response('tampered'));assert.equal((await normal.fetchEvent(sandboxPath)).status,503);assert.equal(normal.requests.length,0,'Tampered sandbox must not be served or silently re-fetched');"]
  ]);
- edit('check-expense-layout-browser',[["extract('function cN(','function Mde(')","extract('function cN(','const TkMonthlyIncomeEditor=')"]]);
+ edit('check-expense-layout-browser',[["item,kind,u:{jsx:node,jsxs:node}","item,kind,QM:{createPortal:tree=>tree},document:{body:{}},u:{jsx:node,jsxs:node}"],["extract('function cN(','function Mde(')","extract('function cN(','const TkMonthlyIncomeEditor=')"]]);
  edit('check-integrated-ui-browser',[["'/backup-integrity.mjs']","'/backup-integrity.mjs','/payroll-feature.mjs']"],["extract('function TkLifePlan(','function kde(')","extract('function TkLifePlan(','const TkAnnualTaxStore=')"]]);
  edit('check-app-flow-browser',[
   ["const key=url.pathname.startsWith(dbPrefix)",`if(url.pathname===dbPrefix.slice(0,-1)+'.json'&&req.method==='GET'&&url.search==='?auth=synthetic-only'&&req.headers['x-firebase-appcheck']==='synthetic-only'){reads.push('root');return reply(200,JSON.stringify(Object.fromEntries(records)),{'Content-Type':'application/json',ETag:'"synthetic-root"'});}

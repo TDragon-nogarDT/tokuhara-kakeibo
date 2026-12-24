@@ -12,6 +12,7 @@ import {createDetail,detailDraft} from '../payroll-details.mjs';
 import {monthlyDetailStatus} from '../monthly-detail-ledger.mjs';
 import {HISTORY_ANCHORS} from '../history-anchors.mjs';
 import {planGuardedRules,planFreshEpoch} from '../guarded-migration.mjs';
+import {planGuardedRecovery,verifyRecoveryPlan,verifyRecoveredSnapshot} from '../guarded-recovery.mjs';
 import {emptyAnnual,updateAnnual,formSlip,amounts} from '../annual-core.mjs';
 import {readAnnualLedger,planAnnualAppend} from '../annual-revision-ledger.mjs';
 import {WRITE_EPOCH as k, prepareEpochWrite} from '../write-epoch-prototype.mjs';
@@ -289,19 +290,32 @@ try{
  checks++;console.log('PASS restore appends new history and matching digest atomically');
  // The generation barrier alone cannot stop a permitted client deliberately
  // removing the latest data revision. The immutable index must detect it.
+ const trusted=(await read(hh,'owner')).value;
  await ok('simulate authorized history deletion',write(data,{[k]:27,[append.key]:null},user.idToken,'PATCH'));
  await assert.rejects(exportBackupSnapshot({},rootDeps),/欠落/);
  await assert.rejects(getGuard(),/欠落/);
  await assert.rejects(prepareRestoreBackup(addBackup,rootDeps),/欠落/);
  assert.deepEqual((await read(index+'/'+append.key)).value.generation,26);
  checks++;console.log('PASS terminal history deletion detected; no silent truncation or restoration');
- await ok('admin recovery for synthetic test only',admin(data,{...live,[k]:27}));
- const validLive=(await read(data)).value;
+ // Admin-only, sparse repair of the exact anchored revision. The emulator
+ // has no other writers; production requires a separately enforced freeze.
+ const repair=async()=>{
+  const broken=(await read(hh,'owner')).value;
+  const plan=await planGuardedRecovery(broken,trusted);
+  assert.deepEqual(Object.keys(plan.patch).sort(),['data/'+k,'data/'+append.key].sort());
+  const patch=await verifyRecoveryPlan((await read(hh,'owner')).value,trusted,plan);
+  await ok('admin sparse recovery synthetic only',write(hh,patch,'owner','PATCH'));
+  await verifyRecoveredSnapshot((await read(hh,'owner')).value,plan);
+  await exportBackupSnapshot({},rootDeps);
+ };
+ await repair();assert.equal((await read(data)).value[k],28);
+ checks++;console.log('PASS exact trusted-anchor sparse recovery after deletion');
  const altered=JSON.stringify({...JSON.parse(append.raw),record:{...JSON.parse(append.raw).record,coverage:'partial'}});
- await ok('simulate authorized history rewrite',write(data,{[k]:28,[append.key]:altered},user.idToken,'PATCH'));
+ await ok('simulate authorized history rewrite',write(data,{[k]:29,[append.key]:altered},user.idToken,'PATCH'));
  await assert.rejects(exportBackupSnapshot({},rootDeps),/照合値/);
  checks++;console.log('PASS terminal history rewrite detected');
- await ok('admin recovery for synthetic test only',admin(data,{...validLive,[k]:28}));
+ await repair();assert.equal((await read(data)).value[k],30);
+ checks++;console.log('PASS exact trusted-anchor sparse recovery after rewrite');
  const missing={...(await read(data)).value};delete missing[k];await ok('remove synthetic root generation',admin(data,missing));
  const beforeMissing=rootPuts;
  await assert.rejects(getGuard(),/未初期化/);

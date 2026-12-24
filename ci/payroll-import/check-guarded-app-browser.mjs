@@ -43,7 +43,7 @@ try{
     const changes=[...new Set([...records.keys(),...target.keys()])].filter(k=>records.get(k)!==target.get(k)&&k!==epochKey);
     const expected=changes.filter(isHistory).sort();assert.deepEqual(Object.keys(added).sort(),expected);
     for(const k of expected){assert(!Object.hasOwn(anchors,k));assert.deepEqual(added[k],{generation:delta[epochKey],digest:digest(target.get(k))});}
-    for(const k of changes)assert(k===monthKey||k==='tokuhara-last-update-v1'||k==='tokuhara-locked-v1'||k==='personal_2026-12_tocchan'||isHistory(k),k+' unexpected write');
+    for(const k of changes)assert(k===monthKey||k==='tokuhara-last-update-v1'||k==='tokuhara-locked-v1'||k==='personal_2026-12_tocchan'||k==='personal_2026-12_sae'||isHistory(k),k+' unexpected write');
     records=target;Object.assign(anchors,added);revisions.set('root',(revisions.get('root')||0)+1);
     for(const k of changes){revisions.set(k,(revisions.get(k)||0)+1);writes.push(k);}
     return reply(200,body,{'Content-Type':'application/json',ETag:etag('root')});
@@ -54,6 +54,16 @@ try{
  replace("(url.pathname.startsWith(dbPrefix)||url.pathname===dbPrefix.slice(0,-1)+'.json')","(url.pathname.startsWith(home)||url.pathname===home.slice(0,-1)+'.json')");
  replace("['GET','PUT'].includes(req.method())","['GET','PUT','PATCH'].includes(req.method())");
  replace("if(key!=='tokuhara-locked-v1')assert.equal(records.get(key),value,key+' unchanged');","if(key!=='tokuhara-locked-v1'&&key!==epochKey)assert.equal(records.get(key),value,key+' unchanged');");
+ replace("assert(await dialog.getByRole('button',{name:'追加する（1件）',exact:true}).isEnabled());",`const save=dialog.getByRole('button',{name:'追加する（1件）',exact:true});
+ assert(await save.isEnabled());
+ await assertExpenseFooter(dialog,save);`);
+ replace('async function expenseDraft(page,kind){',`async function assertExpenseFooter(dialog,save){
+  // Wait for the finite slide-in animation, not an arbitrary frame.
+  await dialog.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{}))));
+  const geo=await save.evaluate(b=>{const r=b.getBoundingClientRect(),overlay=b.closest('.tk-expense-overlay');return {portal:overlay?.parentElement===document.body,visible:r.top>=0&&r.bottom<=innerHeight+1&&r.left>=0&&r.right<=innerWidth+1&&r.height>=48,hit:b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))};});
+  assert.deepEqual(geo,{portal:true,visible:true,hit:true},'Save button must stay fully visible and tappable above navigation');
+ }
+ async function expenseDraft(page,kind){`);
  // Run ordinary app navigation, CSV save and month close/unclose as-is. Then
  // verify actual monthly and annual UI against the same guarded live fixture.
  replace("   assert.deepEqual(rejected,[],'unexpected synthetic HTTP operation');",`   const beforePayroll=new Map(records);
@@ -82,6 +92,44 @@ try{
    await panel.getByRole('button',{name:'編集：合成勤務先',exact:true}).waitFor();
    await panel.getByText(/記録時の基本額と一致する内訳 1件/).waitFor();
    console.log('PASS: actual guarded UI joint save, month close/reopen, monthly payroll, annual slip, immutable digests, reload and other data unchanged '+width);
+   // Both personal expense forms must be usable in the actual app, not an
+   // isolated mock layout. Short portrait viewport, full app nav, both themes.
+   await navigate(page,'個人費');
+   if(width===412)await page.setViewportSize({width:360,height:520});
+   await page.emulateMedia({reducedMotion:'no-preference'});
+   for(const [person,label] of [['tocchan','とっくん'],['sae','さえさん']]){
+    await page.getByRole('button',{name:'👤 '+label,exact:true}).click();
+    const key='personal_2026-12_'+person,before=new Map(records),record=JSON.parse(before.get(key)),name='保存確認'+label;
+    await page.clock.setFixedTime(new Date(person==='tocchan'?'2026-12-19T03:00:03Z':'2026-12-19T03:00:04Z'));
+    await click(page,'＋ 支出を追加');
+    const dialog=page.getByRole('dialog',{name:'個人費',exact:true});
+    await dialog.waitFor();
+    await dialog.getByLabel('店名・用途',{exact:true}).fill(name);
+    await dialog.getByLabel('品目1 金額',{exact:true}).fill('123');
+    const save=dialog.getByRole('button',{name:'追加する（1件）',exact:true});
+    await assertExpenseFooter(dialog,save);
+    await save.click();await dialog.waitFor({state:'hidden'});
+    let next=JSON.parse(records.get(key));
+    assert.equal(next.expenses.length,record.expenses.length+1);
+    assert.equal(next.expenses.find(x=>x.name===name).total,123);
+    const row=page.getByRole('button',{name:name+'の操作',exact:true});await row.click();await click(page,'編集');
+    await dialog.waitFor();
+    await dialog.getByLabel('品目1 金額',{exact:true}).fill('234');
+    const update=dialog.getByRole('button',{name:'更新する',exact:true});
+    await assertExpenseFooter(dialog,update);await update.click();await dialog.waitFor({state:'hidden'});
+    next=JSON.parse(records.get(key));assert.equal(next.expenses.find(x=>x.name===name).total,234);
+    const {expenses:oldExpenses,...oldRest}=record,{expenses:newExpenses,...newRest}=next;
+    if(!Object.hasOwn(oldRest,'_recurringSnapshot')){assert.deepEqual(newRest._recurringSnapshot,person==='sae'?[]:fixture.master.personalRecurring.tocchan);delete newRest._recurringSnapshot;}
+    assert.deepEqual(newRest,oldRest,'income and payroll are unchanged by expense saves');
+    for(const [k,v] of before)if(![key,epochKey,'tokuhara-last-update-v1'].includes(k))assert.equal(records.get(k),v,k+' unchanged');
+    await page.getByRole('button',{name:'テーマ切替',exact:true}).first().click();
+   }
+   await page.reload();await monthSelect(page).waitFor({state:'visible'});await navigate(page,'個人費');
+   for(const label of ['とっくん','さえさん']){
+    await page.getByRole('button',{name:'👤 '+label,exact:true}).click();await visible(page,'保存確認'+label,true);
+   }
+   console.log('PASS: actual personal add/edit, visible tappable footer, both spouses, themes, reload '+width);
+
    assert.deepEqual(rejected,[],'unexpected synthetic HTTP operation');`);
  fs.writeFileSync(path.join(temp,'ci/guarded-test.mjs'),script);
  execFileSync(process.execPath,[path.join(temp,'ci/guarded-test.mjs'),temp,driver,chrome],{stdio:'inherit'});

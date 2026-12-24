@@ -54,3 +54,22 @@ const ordinary=await planAnchoredRoot(monthPlan.target,{...monthPlan.target,'tok
 await putAnchoredRoot(url,monthPlan.target,ordinary,deps);
 req=calls.pop();assert.equal(req.o.method,'PUT');assert.equal(req.o.headers['if-match'],'fixture');
 console.log('PASS: digest-only index, missing/modified history, immutable revision plan, annual and monthly sparse commits, root ETag fallback, session/epoch guard (synthetic only)');
+
+const {planGuardedRecovery,verifyRecoveryPlan,verifyRecoveredSnapshot}=await import('./guarded-recovery.mjs');
+const backup={data:monthPlan.target,[HISTORY_ANCHORS]:{...anchors,...monthPlan.entries},untouched:{fixture:true}};
+const live={...backup,data:{...backup.data,[k]:5,'tokuhara-unrelated':'{"newer":true}'},untouched:{fixture:false}};
+const missing=structuredClone(live);delete missing.data[annual.key];missing.data[mp.ledgerKey]='corrupt';
+const repair=await planGuardedRecovery(missing,backup);
+assert.deepEqual(repair.patch,{['data/'+annual.key]:annual.raw,['data/'+mp.ledgerKey]:mp.ledgerRaw,['data/'+k]:6});
+assert.deepEqual(await verifyRecoveryPlan(missing,backup,repair),repair.patch);
+await verifyRecoveredSnapshot({...live,data:{...live.data,[k]:6}},repair);
+await assert.rejects(verifyRecoveryPlan({...missing,untouched:{changed:true}},backup,repair),/変更/);
+await assert.rejects(verifyRecoveredSnapshot(live,repair),/一致/);
+assert.deepEqual((await planGuardedRecovery(live,backup)).patch,{});
+await assert.rejects(planGuardedRecovery(missing,{data:plan.target,[HISTORY_ANCHORS]:anchors}),/信頼済み/);
+const changedIndex=structuredClone(missing);delete changedIndex[HISTORY_ANCHORS][annual.key];
+await assert.rejects(planGuardedRecovery(changedIndex,backup),/欠落/);
+const other=structuredClone(missing);other[HISTORY_ANCHORS].junk={generation:1,digest:'a'.repeat(64)};
+await assert.rejects(planGuardedRecovery(other,backup),/不正/);
+await assert.rejects(planGuardedRecovery({...missing,data:{...missing.data,[k]:1}},backup),/逆行/);
+console.log('PASS: offline exact-anchor recovery, sparse repair, newer unrelated data retained, stale plan and missing trusted history rejected');
