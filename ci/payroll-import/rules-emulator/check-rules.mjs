@@ -325,3 +325,46 @@ try{
 
 }finally{await fs.rm(dir,{recursive:true,force:true});}
 console.log('PASS '+checks+' Firebase emulator checks (Auth + actual Realtime Database Rules/REST; synthetic data only).');
+
+// Independent observed production rule shape, evaluated only in the demo
+// emulator. Test two members and a nonmember, including membership revocation.
+const {productionLegacyRuleFixture,planProductionGuardedRules}=await import('../guarded-migration.mjs');
+const partner=await signUp('partner@example.invalid');
+const members='householdMembers/tokuhara_family_v1';
+await authorize(productionLegacyRuleFixture());
+await ok('seed synthetic member roster',admin(members,{[user.localId]:true,[partner.localId]:true}));
+await ok('seed fresh synthetic household',admin(hh,{data:{[master]:'{}',[month]:'before'}}));
+await ok('production legacy household read',read(hh,partner.idToken));
+await ok('production legacy member write',write(data+'/'+month,'legacy',partner.idToken));
+await denied('production legacy nonmember read',read(hh,stranger.idToken));
+await authorize(planProductionGuardedRules(productionLegacyRuleFixture()));
+await ok('production member reads own roster flag',read(members+'/'+partner.localId,partner.idToken));
+await denied('production member cannot read another roster entry',read(members+'/'+user.localId,partner.idToken));
+await denied('production nonmember cannot grant membership',write(members+'/'+stranger.localId,true,stranger.idToken));
+await denied('production member cannot grant membership',write(members+'/'+stranger.localId,true,partner.idToken));
+await denied('production uninitialized write fails closed',write(data,{[master]:'{}',[k]:1},partner.idToken));
+await ok('initialize production-shaped synthetic epoch',admin(data,{[master]:'{}',[month]:'legacy',[k]:0}));
+await denied('production old leaf write rejected',write(data+'/'+month,'obsolete'));
+await denied('production old whole household write rejected',write(hh,{data:{[master]:'{}',[k]:0}}));
+await denied('production whole household deletion rejected',write(hh,undefined,user.idToken,'DELETE'));
+await denied('production member cannot write unrelated sibling',write(hh+'/unexpected','blocked'));
+await denied('production unauthenticated read rejected',request(hh));
+await denied('production nonmember read rejected',read(data,stranger.idToken));
+await denied('production nonmember write rejected',write(data,{[k]:1,[month]:'intruder'},stranger.idToken,'PATCH'));
+await ok('production both members retain household reads',read(hh));
+await ok('production partner retains household read',read(hh,partner.idToken));
+await ok('production member guarded patch',write(data,{[k]:1,[month]:'new'},partner.idToken,'PATCH'));
+const productionKey='tokuhara-payroll-annual-ledger-2026-tocchan-r000001-v1';
+const productionDigest='a'.repeat(64);
+await ok('production member atomic anchor append',write(hh,{['data/'+k]:2,['data/'+productionKey]:'{}',[HISTORY_ANCHORS+'/'+productionKey]:{generation:2,digest:productionDigest}},user.idToken,'PATCH'));
+assert.equal((await read(data)).value[k],2);
+assert.equal((await read(index+'/'+productionKey,partner.idToken)).value.digest,productionDigest);
+await denied('production index overwrite rejected',write(index+'/'+productionKey,{generation:2,digest:'b'.repeat(64)},partner.idToken));
+await denied('production index deletion rejected',write(index,undefined,partner.idToken,'DELETE'));
+await denied('production nonmember index read rejected',read(index,stranger.idToken));
+await ok('remove synthetic partner membership',admin(members+'/'+partner.localId,null));
+await denied('production revoked member read rejected',read(hh,partner.idToken));
+await denied('production revoked member write rejected',write(data,{[k]:3,[month]:'revoked'},partner.idToken,'PATCH'));
+await ok('remaining member retains read',read(hh));
+await ok('remaining member retains guarded write',write(data,{[k]:3,[month]:'final'},user.idToken,'PATCH'));
+console.log('PASS '+checks+' total emulator checks including production membership policy (synthetic only).');

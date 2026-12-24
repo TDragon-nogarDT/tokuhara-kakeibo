@@ -45,3 +45,25 @@ export function planFreshEpoch(family){
  }
  return {path:'households/tokuhara_family_v1/data/'+WRITE_EPOCH,value:0};
 }
+
+// The production legacy policy differs from staging: membership is checked
+// at household scope. Accept only the exact observed policy, keep its
+// household read and membership subtree intact, and REMOVE the inherited
+// household write (a descendant cannot override a granted ancestor).
+export const PRODUCTION_MEMBER_CHECK="auth != null && root.child('householdMembers/tokuhara_family_v1/' + auth.uid).val() === true";
+export function productionLegacyRuleFixture(){
+ return {'.read':false,'.write':false,households:{tokuhara_family_v1:{'.read':PRODUCTION_MEMBER_CHECK,'.write':PRODUCTION_MEMBER_CHECK}},householdMembers:{tokuhara_family_v1:{$uid:{'.read':'auth != null && auth.uid === $uid','.write':false}}}};
+}
+const sameExact=(a,b)=>a===b||(obj(a)&&obj(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(b).every(k=>Object.hasOwn(a,k)&&sameExact(a[k],b[k])));
+export function planProductionGuardedRules(existing){
+ if(!sameExact(existing,productionLegacyRuleFixture()))fail();
+ const next=structuredClone(existing),family=next.households.tokuhara_family_v1;
+ family['.write']=false;
+ family.data={'.write':`(${PRODUCTION_MEMBER_CHECK}) && ${epochRulePredicate()}`};
+ family[HISTORY_ANCHORS]=digestAnchorRules(PRODUCTION_MEMBER_CHECK,PRODUCTION_MEMBER_CHECK);
+ return next;
+}
+export function planProductionFreshEpoch(family){
+ if(!obj(family)||Object.keys(family).join(',')!=='data')throw Error('初期化条件不一致。家計の兄弟ノードを個別確認してください');
+ return planFreshEpoch(family);
+}

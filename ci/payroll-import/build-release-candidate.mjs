@@ -14,8 +14,9 @@ import {integrateBackupHtml,integrateBackupIntegrity,integrateBackupTransport} f
 import {integrateEpochLeaves} from './integrate-epoch-leaves.mjs';
 import {integrateEpochRoots,integrateEpochNativeBackup} from './integrate-epoch-roots.mjs';
 const [basePath,outPath,tar,bundler,version,mode,...extra]=process.argv.slice(2);
-assert(!extra.length&&(mode===undefined||mode==='--guarded-development'),'Unrecognized build mode');
-const guarded=mode==='--guarded-development';
+assert(!extra.length&&(mode===undefined||mode==='--guarded-development'||mode==='--guarded-production-preview'),'Unrecognized build mode');
+const productionPreview=mode==='--guarded-production-preview';
+const guarded=mode==='--guarded-development'||productionPreview;
 assert(basePath&&outPath&&tar&&bundler&&/^v\d{4}\.\d{2}\.\d{2}\.PAYROLL-PDF-RC\d+$/.test(version||''),'Specify BASE OUT PDF_TGZ ESBUILD_TGZ VERSION');
 const base=path.resolve(basePath),out=path.resolve(outPath),here=path.dirname(fileURLToPath(import.meta.url));
 assert(!fs.existsSync(out),'Output exists; no overwrite');
@@ -110,6 +111,15 @@ try{
  // Initial annual creation writes are allowed solely on the synthetic staging
  // origin. Production release is intentionally not capable of this write.
  html=once(html,'saveExpected:(key,expected,raw,uid)=>{tkRequireReadSession(uid);','saveExpected:(key,expected,raw,uid)=>{if(!window.APP_VERSION.endsWith("-STAGING")||!["https://tokuhara-kakeibo-staging.web.app","https://tokuhara-kakeibo-staging.firebaseapp.com","http://127.0.0.1:8787","http://localhost:8787"].includes(location.origin))throw Error("年次登録は検証環境のみ");tkRequireReadSession(uid);');
+ // Production preview is a separate, non-deployable build. Only the exact
+ // reviewed production URL, client configuration and release version admit writes.
+ if(productionPreview){
+  const stageGate='function tkPayrollStagingAllowed(){return typeof window.APP_VERSION==="string"&&window.APP_VERSION.endsWith("-STAGING")&&["https://tokuhara-kakeibo-staging.web.app","https://tokuhara-kakeibo-staging.firebaseapp.com","http://127.0.0.1:8787","http://localhost:8787"].includes(location.origin);}';
+  const productionGate='function tkPayrollStagingAllowed(){return window.APP_VERSION==='+JSON.stringify(version)+'&&location.origin==="https://tdragon-nogardt.github.io"&&["/tokuhara-kakeibo/","/tokuhara-kakeibo/index.html"].includes(location.pathname)&&Yue.projectId==="tokuhara-kakeibo"&&Yue.databaseURL==="https://tokuhara-kakeibo-default-rtdb.firebaseio.com";}';
+  html=once(html,stageGate,productionGate);
+  html=once(html,'if(!window.APP_VERSION.endsWith("-STAGING")||!["https://tokuhara-kakeibo-staging.web.app","https://tokuhara-kakeibo-staging.firebaseapp.com","http://127.0.0.1:8787","http://localhost:8787"].includes(location.origin))throw Error("年次登録は検証環境のみ");tkRequireReadSession(uid);','if(!tkPayrollStagingAllowed())throw Error("年次登録は承認済み本番環境のみ");tkRequireReadSession(uid);');
+  html=html.replaceAll("tkPayrollStagingAllowed","tkPayrollReleaseAllowed");
+ }
  // Blob navigation uses the exact verified bytes rather than a second network request.
  // Parent must allow the exact sandbox script hash and its blob worker; never
  // allow blob scripts in the parent script-src. CSP hashing is re-done below.
@@ -153,6 +163,10 @@ try{
   fs.rmSync(path.join(work,'firebase.json'),{force:true});
   fs.rmSync(path.join(work,'ci/build-staging.mjs'),{force:true});
  }
+ if(productionPreview){
+  fs.writeFileSync(path.join(work,'PRODUCTION-PREVIEW-NOT-APPROVED.txt'),'NON-DEPLOYABLE LOCAL PREVIEW. Production rules, backup, epoch and release activation require independent approval and checks. Do not publish.\n');
+  fs.rmSync(path.join(work,'.github'),{recursive:true,force:true});
+ }
  fs.renameSync(work,out);
- console.log('LOCAL ONLY: '+out+'; annual writes staging-only; monthly detail writes staging-only.');
+ console.log('LOCAL ONLY: '+out+(productionPreview?'; production preview; not authorized to deploy.':'; annual writes staging-only; monthly detail writes staging-only.'));
 }finally{if(fs.existsSync(work))fs.rmSync(work,{recursive:true,force:true});}
