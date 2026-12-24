@@ -28,26 +28,24 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-      # Feature PR stays draft; production and database deployments are excluded.
-      - name: Checkout reviewed payroll source
+      # Pinned current production source is used only as a read-only baseline.
+      # Only reviewed RC9 changes are applied in a temporary checkout; never publish to production.
+      - name: Checkout pinned RC8 source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: 70153bb444c3946d6385798c210d866d78a030d5
+          ref: 884ef8a7152d7c7d396c85b9836c9905885dcc99
           path: reviewed-source
           persist-credentials: false
-      - name: Rebuild guarded staging candidate (no production configuration)
+      - name: Reconstruct and test reviewed RC9 source (no cloud credentials)
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C reviewed-source rev-parse HEAD)" = '70153bb444c3946d6385798c210d866d78a030d5'
-          mkdir "$RUNNER_TEMP/payroll-deps"
-          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/payroll-deps" pdfjs-dist@6.5.438 @esbuild/linux-x64@0.28.2
-          node reviewed-source/ci/payroll-import/build-release-candidate.mjs reviewed-source "$RUNNER_TEMP/payroll-guarded" "$RUNNER_TEMP/payroll-deps/pdfjs-dist-6.5.438.tgz" "$RUNNER_TEMP/payroll-deps/esbuild-linux-x64-0.28.2.tgz" v2026.12.24.PAYROLL-PDF-RC8 --guarded-development
-          test -f "$RUNNER_TEMP/payroll-guarded/GUARDED-DEVELOPMENT-ONLY.txt"
-          test ! -e "$RUNNER_TEMP/payroll-guarded/firebase.json"
-          # Restore only the reviewed staging-only builder into the temporary candidate.
-          # Administrator completed and independently verified the staging rules/epoch migration.
-          cp reviewed-source/ci/build-staging.mjs "$RUNNER_TEMP/payroll-guarded/ci/build-staging.mjs"
+          test "$(git -C reviewed-source rev-parse HEAD)" = '884ef8a7152d7c7d396c85b9836c9905885dcc99'
+          python3 rc9-stage/apply.py reviewed-source
+          node reviewed-source/ci/check-release-suite.mjs source reviewed-source
+          npm install --prefix "$RUNNER_TEMP/rc9-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
+          CHROME="$(command -v google-chrome || command -v chromium)"
+          bash reviewed-source/ci/payroll-import/run-isolated-tests.sh "$RUNNER_TEMP/rc9-browser/node_modules/playwright-core/index.mjs" "$CHROME"
       - name: Recover verified public staging client configuration
         run: |
           set -euo pipefail
@@ -70,17 +68,21 @@ jobs:
       - name: Build and test isolated staging files
         run: |
           set -euo pipefail
-          candidate="$RUNNER_TEMP/payroll-guarded"
+          candidate="$GITHUB_WORKSPACE/reviewed-source"
           STAGING_CLIENT_CONFIG="$(cat "$RUNNER_TEMP/staging-client.json")" node "$candidate/ci/build-staging.mjs" "$candidate" "$RUNNER_TEMP/staging-build"
           node "$candidate/ci/check-release-suite.mjs" staging "$RUNNER_TEMP/staging-build/public"
           node "$candidate/ci/staging-release-cli.mjs" manifest "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
           python3 - <<'PY'
           import json, os, pathlib
-          expected = {"index.html":"306a30c9a015f64f58abc348961b5363b3e36f433b2d18e677da30c2d248e0f5","sw.js":"79f47ae2575aed5c45e4e95bfe437ee62d56cb18cc3e600ad60bf5e313dd682e","finance-core.mjs":"b57d8d4a051a0390f5afa1641bd3aebb8f5c2b2ddacacc5324c9e1a8354047b3","asset-phase2b.mjs":"2e2396f95d6ff556e35838c0028bfcb16f5a1d63b68ff7c90c268afa883996df","month-integrity.mjs":"cc95a48bc8efa5ed0f1cd3c390ed8f16cfade238b61dd4cc9fc7483794b3d1fd","receipt-integrity.mjs":"d41c63264fd9175a14ed9cc2a6a861aac3b21af1ffed1d6b8ecf1600c5aa2e22","split-integrity.mjs":"3dcd60796e1d937feb40d3e50f518b59141cf0f15c3c6af1e150aaa527ec023e","ai-integrity.mjs":"d04258421f238f89ffd155668b4f5db8a1b3a3ef1123af1ffe65b0f187f19bd7","export-calendar.mjs":"03d59fcab70f1c4a4fcc3bbb13932bb509bec449162407f093987d1f0ae19f4e","backup-integrity.mjs":"44e9d0d502129fbac256c5e5d18a56db22f77c92f6fab7d30d6df442a7e71006","personal-recurring.mjs":"46b75d1e3db5d190e6fc7e0abe8e05f1cedb7294d018e53ac46694d174efe29b","auth-session.mjs":"e0265f045ba69b6cababdcbcdcc9b605f7b43ed7d433fc46621251633f05457a","local-cache.mjs":"4bd9b75f84832ff0337c6cf0a137b5b7ac49868fdd42780b759ed565b9bd61b6","cloud-read.mjs":"381aa8951c6ceadbd074a828172ad4b1a614fa761eaeae18cc09ae2d07c0841b","cloud-save.mjs":"1fbd8882a50818c47d7f17db0044ee84517b32a4163a7ee97491b18d4fe73810","month-cas.mjs":"e7fa8303188efc21e2459327fd5ee38ffa5672738a83411596c67af646b4ff29","backup-transport.mjs":"4de96a6155f6060f13d5bdab855fd7b445c094675a4e885ad91c36a57776a950","onesync-crypto.mjs":"5b349e29f2a48bbc6a5a102f0d35ce59adfa7692fb383107a8557321d4ee2607","onesync-store.mjs":"206c2dbbefce2694eb1bb4ed274f8fb1db95c006f0cd4a7ac24bc5b99344382f","onesync-controller.mjs":"d633994ca92e1e3a5894ea8c5d0717880a8711d31531477094fa4b5390a5aa7d","onesync-panel.mjs":"4cad0e95aff00c6cbecaf832bd75200cebbbb6ad3cbe8d5f6f140d554bd6e471","payroll-feature.mjs":"d1c764324e94413cd42bbef6b5e73ea377456cd6d52560a9972e83e803b7d181","nextphase.html":"d3d108500fef3f9fbfbb26f9017b726baa9bc339af86108ccb1fb304920bdf1a","payroll-sandbox-fa98e915687ece2e301bb3e29fbdc46e61c97e7f341181a913f3fb0e82874475.html":"fa98e915687ece2e301bb3e29fbdc46e61c97e7f341181a913f3fb0e82874475"}
+          expected_path = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'rc9-stage' / 'expected-stage.json'
+          import hashlib
+          expected_bytes = expected_path.read_bytes()
+          assert hashlib.sha256(expected_bytes).hexdigest() == 'e7d8f2fab90a8c538066250ea6892acd8eb964c1421c854df6fb2a6feadd45cc'
+          expected = json.loads(expected_bytes)
           generated = json.loads((pathlib.Path(os.environ['RUNNER_TEMP']) / 'staging-manifest.json').read_text())
           assert generated['origin'] == 'https://tokuhara-kakeibo-staging.web.app'
-          assert generated['files'] == expected, 'Build differs from the 24 reviewed RC8 public files; do not publish'
-          print('PASS: all 24 SHA-256 digests match the reviewed RC8 staging files')
+          assert generated['files'] == expected, 'Build differs from the 24 reviewed RC9 public files; do not publish'
+          print('PASS: all 24 SHA-256 digests match the reviewed RC9 staging files')
           PY
       - name: Install pinned Firebase CLI before authentication
         run: npm install --global --no-audit --no-fund firebase-tools@15.38.1
@@ -88,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           git diff --exit-code HEAD --
-          node "$RUNNER_TEMP/payroll-guarded/ci/staging-release-cli.mjs" check "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
+          node "$GITHUB_WORKSPACE/reviewed-source/ci/staging-release-cli.mjs" check "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
       - name: Authenticate using short-lived credentials
         id: auth
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
@@ -103,11 +105,11 @@ jobs:
           set -euo pipefail
           test -f "$GOOGLE_APPLICATION_CREDENTIALS"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          node "$RUNNER_TEMP/payroll-guarded/ci/staging-release-cli.mjs" check "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
+          node "$GITHUB_WORKSPACE/reviewed-source/ci/staging-release-cli.mjs" check "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
           cd "$RUNNER_TEMP/staging-build"
           firebase deploy --only hosting --project tokuhara-kakeibo-staging --config firebase.json --non-interactive
       - name: Verify every reviewed published file by SHA-256
         run: |
           set -euo pipefail
-          node "$RUNNER_TEMP/payroll-guarded/ci/staging-release-cli.mjs" verify "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
-          node "$RUNNER_TEMP/payroll-guarded/ci/check-staging-http.mjs" "$RUNNER_TEMP/staging-manifest.json" "$RUNNER_TEMP/staging-verified-public" "$GITHUB_SHA"
+          node "$GITHUB_WORKSPACE/reviewed-source/ci/staging-release-cli.mjs" verify "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
+          node "$GITHUB_WORKSPACE/reviewed-source/ci/check-staging-http.mjs" "$RUNNER_TEMP/staging-manifest.json" "$RUNNER_TEMP/staging-verified-public" "$GITHUB_SHA"
