@@ -8,7 +8,7 @@ const require=createRequire(import.meta.url);
 const [driver,chrome]=process.argv.slice(2);
 const {chromium}=driver?await import(pathToFileURL(driver).href):require('playwright');
 const root=new URL('../',import.meta.url);
-const allowed=new Set(['/ci/check-browser-mobile-folder.html','/ci/check-browser-mobile-folder.mjs','/ci/browser-mobile-backup.mjs','/ci/browser-local-backup.mjs','/backup-integrity.mjs','/ci/check-browser-local-store.html','/ci/browser-local-store.mjs','/onesync-crypto.mjs','/onesync-store.mjs','/onesync-controller.mjs','/ci/check-onesync-persistence.html']);
+const allowed=new Set(['/ci/check-browser-mobile-folder.html','/ci/check-browser-mobile-folder.mjs','/ci/browser-mobile-backup.mjs','/ci/browser-local-backup.mjs','/backup-integrity.mjs','/payroll-feature.mjs','/ci/check-browser-local-store.html','/ci/browser-local-store.mjs','/onesync-crypto.mjs','/onesync-store.mjs','/onesync-controller.mjs','/ci/check-onesync-persistence.html']);
 const server=createServer(async(req,res)=>{
  if(req.method!=='GET'||!allowed.has(req.url)){res.writeHead(404).end();return}
  try{const bytes=await readFile(fileURLToPath(new URL(req.url.slice(1),root)));

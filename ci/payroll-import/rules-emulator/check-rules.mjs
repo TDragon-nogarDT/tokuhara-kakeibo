@@ -153,11 +153,15 @@ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tk-epoch-leaves-'));
 try{
  const base=process.env.TK_EPOCH_TEST_BASE||fileURLToPath(new URL('../../../',import.meta.url));
  const names=['cloud-read.mjs','cloud-save.mjs','month-cas.mjs'];
+ const integrated=(await fs.readFile(path.join(base,names[0]),'utf8')).includes('from "./payroll-feature.mjs"');
+ const moduleURL=(actual,generated)=>pathToFileURL(integrated?path.join(base,actual):path.join(dir,generated));
+ if(!integrated){
  const transformed=integrateEpochLeaves(...await Promise.all(names.map(n=>fs.readFile(path.join(base,n),'utf8'))),{modulePath:new URL('../epoch-leaf-transport.mjs',import.meta.url).href});
  await Promise.all(Object.entries(transformed).map(([name,source])=>fs.writeFile(path.join(dir,name+'.mjs'),source)));
- const {readCloudState}=await import(pathToFileURL(path.join(dir,'read.mjs')));
- const {saveCloudRecord}=await import(pathToFileURL(path.join(dir,'save.mjs')));
- const {readMonthCasState,putMonthCasState}=await import(pathToFileURL(path.join(dir,'month.mjs')));
+ }
+ const {readCloudState}=await import(moduleURL('cloud-read.mjs','read.mjs'));
+ const {saveCloudRecord}=await import(moduleURL('cloud-save.mjs','save.mjs'));
+ const {readMonthCasState,putMonthCasState}=await import(moduleURL('month-cas.mjs','month.mjs'));
  const leafUrl=(key,token)=>db+'/'+data+'/'+key+'.json?ns='+project+'-default-rtdb&auth='+encodeURIComponent(token);
  let active=true,patches=0;
  const actualRequest=async(url,opts)=>{
@@ -190,6 +194,7 @@ try{
  await ok('restore synthetic fixture only',admin(data,current.value));
  // Root paths: use the actual release transform (annual-aware validation),
  // then the guard, with the same real demo Firebase REST engine.
+ if(!integrated){
  const annualBase=new URL('../',import.meta.url);
  const resolvePayrollImports=(src)=>src.replace(/from ["'](?:\.\/payroll-import\/|\.\/)(annual-backup|payroll-details|monthly-detail-ledger)\.mjs["']/g,(_,name)=>'from '+JSON.stringify(new URL(name+'.mjs',annualBase).href));
  const modules=integrateEpochRoots(
@@ -199,10 +204,11 @@ try{
  await Promise.all(Object.entries(modules).map(([n,src])=>fs.writeFile(path.join(dir,n+'.mjs'),resolvePayrollImports(src))));
  await fs.writeFile(path.join(dir,'integrity.mjs'),resolvePayrollImports(integrateBackupIntegrity(await fs.readFile(path.join(base,'backup-integrity.mjs'),'utf8'))));
  await fs.writeFile(path.join(dir,'native.mjs'),integrateEpochNativeBackup(await fs.readFile(path.join(base,'ci/backup-generation.mjs'),'utf8')));
- const {nativeHousehold}=await import(pathToFileURL(path.join(dir,'native.mjs')));
- const {tkValidateBackupData:validate,tkRestoreDeepEqual:equal}=await import(pathToFileURL(path.join(dir,'integrity.mjs')));
- const {loadMonthlyDetailGuard,saveMonthlyDetail}=await import(pathToFileURL(path.join(dir,'monthly.mjs')));
- const {exportBackupSnapshot,prepareRestoreBackup,restoreBackupAtomically}=await import(pathToFileURL(path.join(dir,'backup.mjs')));
+ }
+ const {nativeHousehold}=await import(moduleURL('ci/backup-generation.mjs','native.mjs'));
+ const {tkValidateBackupData:validate,tkRestoreDeepEqual:equal}=await import(moduleURL('backup-integrity.mjs','integrity.mjs'));
+ const {loadMonthlyDetailGuard,saveMonthlyDetail}=await import(moduleURL('payroll-feature.mjs','monthly.mjs'));
+ const {exportBackupSnapshot,prepareRestoreBackup,restoreBackupAtomically}=await import(moduleURL('backup-transport.mjs','backup.mjs'));
  const p='personal_2026-12_tocchan',mk='tokuhara-month-2026-12-v2',lock='tokuhara-locked-v1';
  const basic={income:100000,grossIncome:120000,expenses:[]};
  const fixture2={[k]:20,[master]:JSON.stringify({fixedExpenses:[],subscriptions:[],savings:[]}),[mk]:'{"variableExpenses":[]}',[lock]:'[]',[p]:JSON.stringify(basic),_diagnostic_ping_v1:'live-probe'};
