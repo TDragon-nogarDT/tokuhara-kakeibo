@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 
-const [candidate,driver,chrome]=process.argv.slice(2);
+const [candidate,driver,chrome,stagePublic]=process.argv.slice(2);
 assert(candidate&&driver&&chrome);
 assert(fs.existsSync(path.join(candidate,'GUARDED-DEVELOPMENT-ONLY.txt')),'Guarded development build required');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'guarded-release-'));
@@ -16,7 +16,22 @@ try{
  const replace=(a,b)=>{assert.equal(script.split(a).length,2,'Review guarded browser anchor: '+a.slice(0,100));script=script.replace(a,()=>b);};
  const version=fs.readFileSync(path.join(candidate,'index.html'),'utf8').match(/window\.APP_VERSION="([^"]+)"/)?.[1];
  assert(/^v\d{4}\.\d{2}\.\d{2}\.PAYROLL-PDF-RC\d+$/.test(version||''));
- // Only the harness gets a synthetic staging version; no deployable staging build.
+ if(stagePublic){
+  // Test the exact public staging build, not just a staging-labelled source. All
+  // transformation-free assets must be byte-for-byte identical to reviewed source.
+  const {publicFiles}=await import(path.join(path.resolve(candidate),'ci/public-files.mjs'));
+  assert.deepEqual(fs.readdirSync(stagePublic).sort(),[...publicFiles].sort());
+  const stageHTML=fs.readFileSync(path.join(stagePublic,'index.html'),'utf8');
+  assert.equal(stageHTML.match(/window\.APP_VERSION="([^"]+)"/)?.[1],version+'-STAGING');
+  for(const file of publicFiles){
+   const bytes=fs.readFileSync(path.join(stagePublic,file));
+   if(!['index.html','sw.js'].includes(file))assert.deepEqual(bytes,fs.readFileSync(path.join(candidate,file)),file+' changed');
+   fs.writeFileSync(path.join(temp,file),bytes);
+  }
+  console.log('PASS: exact staging public files matched guarded candidate allowlist and staging version');
+ }
+ // Test harness always replaces the actual authentication/storage interfaces and
+ // runs loopback-only; neither staging nor production data is accessed.
  replace('window.APP_VERSION="synthetic-whole-app";','window.APP_VERSION='+JSON.stringify(version+'-STAGING')+';');
  replace("server.listen(0,'127.0.0.1',resolve)","server.listen(8787,'127.0.0.1',resolve)");
  replace("import http from 'node:http';","import http from 'node:http';\nimport {createHash} from 'node:crypto';");
