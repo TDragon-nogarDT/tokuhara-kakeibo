@@ -14,6 +14,7 @@ try{
  fs.cpSync(candidate,temp,{recursive:true});
  let script=fs.readFileSync(path.join(temp,'ci/check-app-flow-browser.mjs'),'utf8');
  const replace=(a,b)=>{assert.equal(script.split(a).length,2,'Review guarded browser anchor: '+a.slice(0,100));script=script.replace(a,()=>b);};
+ const manualOnly=fs.readFileSync(path.join(candidate,'index.html'),'utf8').includes('createMonthlyIncomeEditor(A,u,null)');
  const version=fs.readFileSync(path.join(candidate,'index.html'),'utf8').match(/window\.APP_VERSION="([^"]+)"/)?.[1];
  assert(/^v\d{4}\.\d{2}\.\d{2}\.PAYROLL-PDF-RC\d+$/.test(version||''));
  if(stagePublic){
@@ -86,6 +87,11 @@ try{
    const monthly='tokuhara-payroll-detail-ledger-2026-12-tocchan-r000001-v1',annual='tokuhara-payroll-annual-ledger-2026-tocchan-r000001-v1';
    await navigate(page,'個人費');await page.getByRole('button',{name:/使う月の収入を(修正|入力)/}).click();
    const income=page.getByRole('region',{name:'収入入力',exact:true});await income.waitFor();await income.getByText('最新版の給与・賞与履歴を確認しています…').waitFor({state:'hidden'});
+   if(${manualOnly}){
+    assert.equal(await income.getByText('明細を見ながら金額を入力してください。',{exact:false}).count(),1);
+    assert.equal(await income.locator('input[type=file]').count(),0,'No payroll PDF file input in manual mode');
+    assert.equal(await income.getByRole('button',{name:/PDFから読み取る/}).count(),0);
+   }
    const salary=income.getByRole('region',{name:'給与の入力',exact:true});
    await salary.getByRole('button',{name:'税金・控除の内訳（任意）'}).click();
    await salary.getByLabel('給与・所得税',{exact:true}).fill('5000');await salary.getByRole('checkbox').check();
@@ -96,6 +102,11 @@ try{
    await navigate(page,'管理');await click(page,'📊 年収・税金');const panel=page.getByRole('region',{name:'年収・税金',exact:true});
    await panel.getByRole('button',{name:'とっくん',exact:true}).click();await panel.getByText(/記録時の基本額と一致する内訳 1件/).waitFor();
    await panel.getByRole('button',{name:'源泉徴収票を登録',exact:true}).click();const editor=panel.getByRole('region',{name:'源泉徴収票の入力',exact:true});
+   if(${manualOnly}){
+    assert.equal(await editor.getByText('源泉徴収票を見ながら金額を入力してください。',{exact:false}).count(),1);
+    assert.equal(await editor.locator('input[type=file]').count(),0);
+    assert.equal(await editor.getByRole('button',{name:/PDFから読み取る/}).count(),0);
+   }
    await editor.getByLabel('票の識別名（正式社名不要）',{exact:true}).fill('合成勤務先');
    await editor.getByLabel('支払金額',{exact:true}).fill('7000000');
    await editor.locator('label').filter({hasText:'他の票との関係'}).locator('select').selectOption('independent');

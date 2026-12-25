@@ -1,5 +1,5 @@
 import {summarizeDetails,detailLabels,detailKeys} from "./payroll-details.mjs";
-import {payrollFormStyles,pdfPrivacy,registerPayrollDraftGuard} from "./payroll-form-ui.mjs";
+import {payrollFormStyles,pdfPrivacy,pdfReadMessage,registerPayrollDraftGuard} from "./payroll-form-ui.mjs";
 import {createAnnualTrendPanel} from "./annual-trend.mjs";
 import {createIsolatedReader} from './isolated-client.mjs';
 import {people,amounts,formSlip,updateAnnual,summarizePayroll,compareAnnual,householdAnnual,annualPayment,makeReconciliation,reconciliationStatus,blankReconciliation} from './annual-core.mjs';
@@ -21,10 +21,11 @@ export function createAnnualTaxPanel(React,{jsx,jsxs},store,readerFactory=create
   const [notice,setNotice]=React.useState(''),[saving,setSaving]=React.useState(false),[uncertain,setUncertain]=React.useState(false);
   const [coverConfirm,setCoverConfirm]=React.useState(false),[removing,setRemoving]=React.useState(null);
   const [recon,setRecon]=React.useState(null),[reconState,setReconState]=React.useState(null),[reconConfirmed,setReconConfirmed]=React.useState(false);
+  const [pdfNotice,setPdfNotice]=React.useState('');
   const life=React.useRef(false),seq=React.useRef(0),reader=React.useRef(null),fileInput=React.useRef(null),busy=React.useRef(false);
   const current=()=>life.current&&uid&&sessionCurrent(uid);
   const cancelRead=()=>{seq.current++;reader.current?.cancel();reader.current=null;};
-  const clearReview=()=>{cancelRead();setPending(null);setPdfConfirmed(false);};
+  const clearReview=()=>{setPdfNotice('');cancelRead();setPending(null);setPdfConfirmed(false);};
   const clearEditor=()=>{clearReview();setDraft(null);setConfirmed(false);setRemoving(null);setCoverConfirm(false);setRecon(null);setReconConfirmed(false);};
   React.useLayoutEffect(()=>{life.current=true;return()=>{life.current=false;cancelRead();};},[]);
   React.useEffect(()=>{
@@ -47,19 +48,19 @@ export function createAnnualTaxPanel(React,{jsx,jsxs},store,readerFactory=create
   const open=s=>{if(locked||!record||!current())return;clearReview();setNotice('');setConfirmed(false);setDraft({id:s?.id??crypto.randomUUID(),values:init(s,record.slips.length),existing:s??null});};
   const edit=(k,v)=>{clearReview();setConfirmed(false);setDraft(d=>({...d,values:{...d.values,[k]:v}}));};
   const read=async e=>{
-   const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(!file||!draft||locked||!current())return;
+   const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(!readerFactory||!file||!draft||locked||!current())return;
    clearReview();setConfirmed(false);setNotice('');setPending({status:'reading'});const id=seq.current;
    try{
     reader.current=readerFactory();const result=await reader.current.read(file,'withholding');if(id!==seq.current||!current())return;
-    if(result.status!=='review'||!amounts.some(k=>result.fields?.[k]?.state==='candidate')){setPending(null);setNotice('このPDFから確実な金額を読み取れませんでした。原本を確認して手入力してください。');return;}
+    if(result.status!=='review'||!amounts.some(k=>result.fields?.[k]?.state==='candidate')){setPending(null);setPdfNotice(pdfReadMessage(result.status==='review'?'no-amount':result.reason,result.diagnostic));return;}
     setPending({status:'review',year:result.year?.state==='candidate'?result.year.value:null,fields:result.fields});
-   }catch{if(id===seq.current&&current()){setPending(null);setNotice('PDFを読み取れませんでした。手入力できます。');}}
+   }catch{if(id===seq.current&&current()){setPending(null);setPdfNotice(pdfReadMessage('pdf-unreadable'));}}
   };
   const apply=()=>{
    if(!draft||!current()||locked||!pdfConfirmed||pending?.status!=='review'||(pending.year!==null&&pending.year!==year))return;
    const proposal=Object.fromEntries(amounts.filter(k=>pending.fields?.[k]?.state==='candidate').map(k=>[k,String(pending.fields[k].value)]));
    // No guessed fields; absent or ambiguous fields leave the draft unchanged.
-   setDraft(d=>({...d,values:{...d.values,...proposal}}));clearReview();setConfirmed(false);setNotice('候補を入力欄に反映しました。原本と照合してから保存してください。');
+   setDraft(d=>({...d,values:{...d.values,...proposal}}));clearReview();setConfirmed(false);setPdfNotice('候補を入力欄に反映しました。原本と照合してから保存してください。');
   };
   let nextSlip=null,validation='';
   if(draft&&record)try{
@@ -140,9 +141,10 @@ export function createAnnualTaxPanel(React,{jsx,jsxs},store,readerFactory=create
      ]),
      draft&&section('源泉徴収票の入力',[
       jsx('strong',{children:year+'年分｜'+names[person]}),
-      paragraph(pdfPrivacy+' 氏名・住所等は登録しません。空欄と0円は区別します。'),
-      action('源泉徴収票PDFから読み取る',()=>fileInput.current?.click(),locked,true),
-      jsx('input',{ref:fileInput,type:'file',accept:'application/pdf,.pdf','aria-label':'源泉徴収票PDFファイル',style:{display:'none'},disabled:locked,onChange:read}),
+      paragraph((readerFactory?pdfPrivacy+' ':'源泉徴収票を見ながら金額を入力してください。')+'氏名・住所等は登録しません。空欄と0円は区別します。'),
+      readerFactory&&action('源泉徴収票PDFから読み取る',()=>fileInput.current?.click(),locked,true),
+      readerFactory&&jsx('input',{ref:fileInput,type:'file',accept:'application/pdf,.pdf','aria-label':'源泉徴収票PDFファイル',style:{display:'none'},disabled:locked,onChange:read}),
+      pdfNotice&&jsx('p',{role:'status',style:{margin:0,color:h.t2,lineHeight:1.5},children:pdfNotice}),
       pending?.status==='reading'&&jsxs('div',{role:'status',children:['読み取り中…',action('読み取りを取消',clearReview)]}),
       pending?.status==='review'&&section('PDF読み取り候補',[
        paragraph(pending.year===null?'対象年は読み取れませんでした。原本で確認してください。':'読取対象年：'+pending.year+'年分'),

@@ -39,7 +39,7 @@ try{
  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
  const context=await browser.newContext();const page=await context.newPage();
  await page.goto(origin+'/test.html');await page.waitForFunction(()=>!!window.reader);
- const read=(kind='salary')=>page.evaluate(async ([b,k])=>{let reads=0;const bytes=Uint8Array.fromBase64(b);const result=await reader.read({size:bytes.length,arrayBuffer:async()=>{reads++;return bytes.buffer}},k);return {result,reads};},[fixtures[kind],kind]);
+ const read=(kind='salary',key=kind)=>page.evaluate(async ([b,k])=>{let reads=0;const bytes=Uint8Array.fromBase64(b);const result=await reader.read({size:bytes.length,arrayBuffer:async()=>{reads++;return bytes.buffer}},k);return {result,reads};},[fixtures[key],kind]);
  let r=await read();assert.equal(r.result.status,'manual');assert.equal(r.reads,0);console.log('PASS no controller: no PDF bytes read');
  await page.evaluate(async()=>{await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;});
  await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
@@ -47,6 +47,7 @@ try{
  r=await read();assert.equal(r.result.status,'review',JSON.stringify(r));assert.equal(r.result.fields.gross.value,500000);assert.equal(r.reads,1);
  assert.equal(requests.filter(p=>p==='/'+name).length,count,'sandbox navigation escaped the controlling worker');
  for(const [kind,field,amount] of [['bonus','gross',1000000],['withholding','payment',7000000]]){r=await read(kind);assert.equal(r.result.status,'review',JSON.stringify(r));assert.equal(r.result.fields[field].value,amount);assert.equal(r.reads,1);assert.equal(await page.locator('iframe').count(),0);}
+ r=await read('salary','salaryUserConfirmed');assert.equal(r.result.kindState,'user-confirm');assert.equal(r.result.fields.net.value,385000);assert.equal(r.reads,1);
  assert.equal(requests.filter(p=>p==='/'+name).length,count);
  console.log('PASS exact current worker + cached sandbox: salary, bonus, withholding extracted, no network navigation');
  await page.evaluate(()=>{window.APP_VERSION='v2026.12.01.OLD';window.reader=createIsolatedReader();});
