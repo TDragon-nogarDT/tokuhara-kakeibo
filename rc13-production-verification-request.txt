@@ -1,0 +1,2 @@
+Approved merged production commit: 6814d9474ab88cfa94c470d919909fa6c8945a3b
+Verify the root and all 24 static assets against the already reviewed hashes. No production data access or mutation.
