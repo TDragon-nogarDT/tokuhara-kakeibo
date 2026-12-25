@@ -29,23 +29,24 @@ jobs:
         with:
           node-version: '24'
       # Pinned current production source is used only as a read-only baseline.
-      # Only reviewed RC12 changes are applied in a temporary checkout; never publish to production.
+      # Only reviewed RC12 + RC13 changes are applied in a temporary checkout; never publish to production.
       - name: Checkout pinned RC8 source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: 884ef8a7152d7c7d396c85b9836c9905885dcc99
           path: reviewed-source
           persist-credentials: false
-      - name: Reconstruct and test reviewed RC12 source (no cloud credentials)
+      - name: Reconstruct and test reviewed RC13 source (no cloud credentials)
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C reviewed-source rev-parse HEAD)" = '884ef8a7152d7c7d396c85b9836c9905885dcc99'
           python3 rc12-stage/apply.py reviewed-source
+          python3 rc13-stage/apply.py reviewed-source
           node reviewed-source/ci/check-release-suite.mjs source reviewed-source
-          npm install --prefix "$RUNNER_TEMP/rc12-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
+          npm install --prefix "$RUNNER_TEMP/rc13-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
           CHROME="$(command -v google-chrome || command -v chromium)"
-          bash reviewed-source/ci/payroll-import/run-isolated-tests.sh "$RUNNER_TEMP/rc12-browser/node_modules/playwright-core/index.mjs" "$CHROME"
+          bash reviewed-source/ci/payroll-import/run-isolated-tests.sh "$RUNNER_TEMP/rc13-browser/node_modules/playwright-core/index.mjs" "$CHROME"
       - name: Recover verified public staging client configuration
         run: |
           set -euo pipefail
@@ -71,18 +72,20 @@ jobs:
           candidate="$GITHUB_WORKSPACE/reviewed-source"
           STAGING_CLIENT_CONFIG="$(cat "$RUNNER_TEMP/staging-client.json")" node "$candidate/ci/build-staging.mjs" "$candidate" "$RUNNER_TEMP/staging-build"
           node "$candidate/ci/check-release-suite.mjs" staging "$RUNNER_TEMP/staging-build/public"
+          CHROME="$(command -v google-chrome || command -v chromium)"
+          node "$candidate/ci/payroll-import/check-guarded-app-browser.mjs" "$candidate" "$RUNNER_TEMP/rc13-browser/node_modules/playwright-core/index.mjs" "$CHROME" "$RUNNER_TEMP/staging-build/public"
           node "$candidate/ci/staging-release-cli.mjs" manifest "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
           python3 - <<'PY'
           import json, os, pathlib
-          expected_path = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'rc12-stage' / 'expected-stage.json'
+          expected_path = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'rc13-stage' / 'expected-stage.json'
           import hashlib
           expected_bytes = expected_path.read_bytes()
-          assert hashlib.sha256(expected_bytes).hexdigest() == 'fc8198a21ddf24f030f68e79edecf0d77fb5395832d3526a2b1871c6b47ae54c'
+          assert hashlib.sha256(expected_bytes).hexdigest() == '4123557aafdb5a0c3caae25ec37945840ca251bc831e9c42c2898506bcfaa187'
           expected = json.loads(expected_bytes)
           generated = json.loads((pathlib.Path(os.environ['RUNNER_TEMP']) / 'staging-manifest.json').read_text())
           assert generated['origin'] == 'https://tokuhara-kakeibo-staging.web.app'
-          assert generated['files'] == expected, 'Build differs from the 24 reviewed RC12 public files; do not publish'
-          print('PASS: all 24 SHA-256 digests match the reviewed RC12 staging files')
+          assert generated['files'] == expected, 'Build differs from the 24 reviewed RC13 public files; do not publish'
+          print('PASS: all 24 SHA-256 digests match the reviewed RC13 staging files')
           PY
       - name: Install pinned Firebase CLI before authentication
         run: npm install --global --no-audit --no-fund firebase-tools@15.38.1
