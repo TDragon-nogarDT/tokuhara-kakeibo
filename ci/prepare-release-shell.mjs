@@ -20,7 +20,7 @@ const csp=html.match(/<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*>/i);
 assert(csp,'CSP missing');
 const directive=csp[0].match(/script-src\s+[^;]+/);
 assert(directive&&[...directive[0].matchAll(/'sha256-[A-Za-z0-9+/=]+'/g)].length===hashes.length,'Unexpected CSP script hashes');
-const updated=directive[0].replace(/\s+'sha256-[A-Za-z0-9+/=]+'/g,'')+' '+hashes.map(m=>"'"+sri(m[2])+"'").join(' ')+" 'sha256-f4BPofJ9Y8HcbXZARvm4BZoizgAvJ7YDN7lTMVOhoYE='";
+const updated=directive[0].replace(/\s+'sha256-[A-Za-z0-9+/=]+'/g,'')+' '+hashes.map(m=>"'"+sri(m[2])+"'").join(' ')+" 'sha256-chrIRsLxxPsXjLQNBqWzzh1alNAhgTF1FA8GlRaGVNQ='";
 html=html.replace(csp[0],()=>csp[0].replace(directive[0],()=>updated));
 const sw=files['sw.js'].replace('const CACHE_VERSION = "'+old+'";','const CACHE_VERSION = "'+version+'";');
 const candidate={...files,'index.html':html};

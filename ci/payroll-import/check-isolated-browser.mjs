@@ -32,6 +32,31 @@ try{
   if(kind==='withholding'){assert.equal(result.fields.payment.value,7000000);assert.equal(result.fields.withholdingTax.value,250000);assert.equal(result.year.value,2026);}
   assert.equal(await page.locator('iframe').count(),0);
  }
+ for(const [kind,field,amount] of [['salary','gross',500000],['bonus','gross',1000000],['withholding','payment',7000000]]){
+  const result=await read(kind+'Table',kind);
+  assert.equal(result.status,'review',JSON.stringify(result));
+  assert.equal(result.fields[field].value,amount,kind+' table '+JSON.stringify(result.fields));
+  console.log('PASS extracted actual table PDF: '+kind);
+ }
+ const local=await read('salaryLocalTables','salary');
+ assert.equal(local.status,'review',JSON.stringify(local));
+ assert.equal(local.fields.gross.value,420000);
+ assert.equal(local.fields.net.value,332000);
+ assert.equal(local.fields.deductionTotal.value,90000);
+ assert.equal(local.fields.taxablePay.value,null);
+ assert.equal(local.payMonth.value,'2025-10');
+ console.log('PASS actual synthetic PDF with alternative title and independent local columns');
+ const unconfirmed=await read('salaryUserConfirmed','salary');
+ assert.equal(unconfirmed.kindState,'user-confirm',JSON.stringify(unconfirmed));assert.equal(unconfirmed.fields.gross.value,500000);
+ const split=await read('salarySplitTitle','salary');
+ assert.equal(split.status,'review',JSON.stringify(split));assert.equal(split.kindState,undefined);
+ assert.equal((await read('salarySplitTitle','bonus')).status,'manual');
+ console.log('PASS actual synthetic PDFs: fragmented title and user-confirmed type');
+ const interleaved=await read('salaryInterleaved','salary');
+ assert.equal(interleaved.status,'review',JSON.stringify(interleaved));assert.equal(interleaved.fields.gross.value,420000);assert.equal(interleaved.fields.net.value,332000);
+ const diag=await read('salaryInterleavedBlocked','salary');
+ assert.equal(diag.status,'manual');assert.equal(diag.diagnostic.net,'candidate');assert.notEqual(diag.diagnostic.gross,'candidate');assert(!JSON.stringify(diag).includes('332000'));
+ console.log('PASS synthetic PDF interleaved side-table rows and value-free diagnostics');
  for(const key of ['multiPage','empty','restricted','password','encryptedOpen']){assert.equal((await read(key,'salary')).status,'manual');console.log('PASS rejected '+key);}
  assert.equal((await read('salary','bonus')).status,'manual');
  assert.equal((await read('embeddedJavaScript','salary')).fields.gross.value,500000);assert.deepEqual(dialogs,[]);console.log('PASS embedded PDF JavaScript not executed');

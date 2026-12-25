@@ -110,6 +110,8 @@ try{
  html=html.slice(0,expenseStart)+expense+html.slice(expenseEnd);
  // Initial annual creation writes are allowed solely on the synthetic staging
  // origin. Production release is intentionally not capable of this write.
+ html=once(html,'createMonthlyIncomeEditor(A,u)','createMonthlyIncomeEditor(A,u,null)');
+ html=once(html,'createAnnualTaxPanel(A,u,TkAnnualTaxStore)','createAnnualTaxPanel(A,u,TkAnnualTaxStore,null)');
  html=once(html,'saveExpected:(key,expected,raw,uid)=>{tkRequireReadSession(uid);','saveExpected:(key,expected,raw,uid)=>{if(!window.APP_VERSION.endsWith("-STAGING")||!["https://tokuhara-kakeibo-staging.web.app","https://tokuhara-kakeibo-staging.firebaseapp.com","http://127.0.0.1:8787","http://localhost:8787"].includes(location.origin))throw Error("年次登録は検証環境のみ");tkRequireReadSession(uid);');
  // Production preview is a separate, non-deployable build. Only the exact
  // reviewed production URL, client configuration and release version admit writes.

@@ -47,7 +47,17 @@ try{
    await pdf('給与','salary');await review.waitFor();await review.getByText('登録先：2027-01 シート',{exact:true}).waitFor();
    assert(await review.getByRole('button',{name:'候補を入力欄に反映'}).isDisabled());
    await review.getByRole('button',{name:'候補を破棄'}).click();assert.equal(writes.length,0);
-   await pdf('賞与','salary');await editor.getByText('このPDFから確実な金額を読み取れませんでした。明細を確認して手入力してください。').waitFor();assert.equal(writes.length,0);
+   await pdf('給与','salaryUserConfirmed');await review.waitFor();
+   await review.getByText(/種別は未判定です/).waitFor();
+   assert(await review.getByRole('button',{name:'候補を入力欄に反映'}).isDisabled());
+   await confirmPdf();assert(await review.getByRole('button',{name:'候補を入力欄に反映'}).isEnabled());
+   await review.getByRole('button',{name:'候補を破棄'}).click();
+   assert.equal(await editor.getByLabel('給与・手取り',{exact:true}).inputValue(),'120000');assert.equal(writes.length,0);
+   await pdf('給与','salaryInterleavedBlocked');
+   await editor.getByText(/読取診断（値は非表示）/).waitFor();
+   await editor.getByText(/手取り=候補あり/).waitFor();
+   assert.equal(await editor.getByLabel('給与・手取り',{exact:true}).inputValue(),'120000');assert.equal(writes.length,0);
+   await pdf('賞与','salary');await editor.getByText('明細の種類を確認できませんでした。 手入力できます。').waitFor();assert.equal(writes.length,0);
    await pdf('賞与','bonus');await review.waitFor();
    // The parser recognizes the exact source month; mismatches cannot apply.
    assert.equal(await review.getByLabel('PDFの支給月').inputValue(),'2026-12');

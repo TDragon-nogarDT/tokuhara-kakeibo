@@ -57,7 +57,7 @@ self.addEventListener('message',async event=>{
     }
    }
   }
- }catch{result=manual('pdf-unreadable');}
+ }catch(error){result=manual(error?.name==='PasswordException'?'password-required':'pdf-unreadable');}
  finally{try{if(task)await task.destroy();}catch{result=manual('pdf-unreadable');}}
  port.postMessage(result);port.close();self.close();
 });
