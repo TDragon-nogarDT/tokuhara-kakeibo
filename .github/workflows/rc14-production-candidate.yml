@@ -1,0 +1,96 @@
+name: RC14 reviewed production candidate and byte verification
+on:
+  push:
+    branches: [automation/rc14-production-candidate-20261226]
+permissions:
+  contents: read
+concurrency:
+  group: rc14-production-candidate
+  cancel-in-progress: false
+jobs:
+  reconstruct:
+    if: github.repository_id == '1269955899' && github.ref == 'refs/heads/automation/rc14-production-candidate-20261226' && !contains(github.event.head_commit.message, 'Verify published RC14')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 6814d9474ab88cfa94c470d919909fa6c8945a3b
+          path: reviewed-source
+          persist-credentials: true
+      - name: Apply exact staging-tested source delta and verify every changed blob and public file
+        run: |
+          set -euo pipefail
+          test "$(git -C reviewed-source rev-parse HEAD)" = '6814d9474ab88cfa94c470d919909fa6c8945a3b'
+          test "$(git -C reviewed-source ls-remote origin refs/heads/main | cut -f1)" = '6814d9474ab88cfa94c470d919909fa6c8945a3b'
+          python3 expense-save-stage/apply.py reviewed-source
+          cp expense-save-stage/check-expense-save-guard.mjs reviewed-source/ci/check-expense-save-guard.mjs
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('reviewed-source/ci/check-release-suite.mjs')
+          s=p.read_text()
+          a="run('ci/check-expense-layout-browser.mjs',[root]);"
+          assert s.count(a)==1
+          p.write_text(s.replace(a,a+"\nrun('ci/check-expense-save-guard.mjs',[root]);"))
+          PY
+          node reviewed-source/ci/check-release-suite.mjs source reviewed-source
+          python3 - <<'PY'
+          import hashlib,json,pathlib,subprocess
+          root=pathlib.Path('reviewed-source')
+          manifest=pathlib.Path('rc14-production-manifest.json').read_bytes()
+          assert hashlib.sha256(manifest).hexdigest()=='622b8c95a01838778b959366a0466a607721bee1c6d8606ed3d69765a25ed6f6'
+          m=json.loads(manifest)
+          for n,sha in m['changes'].items():
+              p=root/n
+              if sha is None: assert not p.exists(), n
+              else:
+                  data=p.read_bytes()
+                  assert hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()==sha,n
+              subprocess.run(['git','-C',str(root),'add','-A','--',n],check=True)
+          actual=set(subprocess.check_output(['git','-C',str(root),'diff','--cached','--name-only','--no-renames','-z']).decode().strip('\0').split('\0'))
+          assert actual==set(m['changes']),actual
+          assert not subprocess.check_output(['git','-C',str(root),'diff','--name-only'])
+          assert not subprocess.check_output(['git','-C',str(root),'ls-files','--others','--exclude-standard'])
+          for n,sha in m['public'].items():
+              assert hashlib.sha256((root/n).read_bytes()).hexdigest()==sha,n
+          print('PASS: all 5 changed paths and 24 production public files match reviewed candidate; no other changes')
+          PY
+      - name: Create release candidate branch only (no production or staging deployment)
+        run: |
+          set -euo pipefail
+          cd reviewed-source
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Release RC14: show saving state and guard against duplicate expense submission'
+          git push origin HEAD:refs/heads/release/expense-save-rc14-production-20261226
+          git rev-parse HEAD
+  verify-published:
+    if: github.repository_id == '1269955899' && github.ref == 'refs/heads/automation/rc14-production-candidate-20261226' && contains(github.event.head_commit.message, 'Verify published RC14')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Read only production static files and verify reviewed SHA-256
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,pathlib,time,urllib.request
+          m=json.loads(pathlib.Path('rc14-production-manifest.json').read_text())['public']
+          origin='https://tdragon-nogardt.github.io/tokuhara-kakeibo/'
+          for n,sha in [('' ,m['index.html']),*m.items()]:
+              for i in range(10):
+                  try:
+                      req=urllib.request.Request(origin+n+'?rc14-verify='+str(time.time_ns()),headers={'Cache-Control':'no-cache'})
+                      with urllib.request.urlopen(req,timeout=25) as r: b=r.read(6000000)
+                      if hashlib.sha256(b).hexdigest()==sha:
+                          print('PASS:',n or '/'); break
+                  except Exception: pass
+                  time.sleep(10)
+              else: raise RuntimeError('Published file mismatch: '+n)
+          print('PASS: root and all 24 reviewed public files')
+          PY
