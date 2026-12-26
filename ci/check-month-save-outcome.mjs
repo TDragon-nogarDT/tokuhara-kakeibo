@@ -186,7 +186,7 @@ const fixtureRows=[
 {
  const t=setup(),f=expenseForm(t,{rows:fixtureRows});
  await f.save();assert.equal(t.db.puts,0);assert.equal(f.closed(),0);assert.match(f.notices.at(-1).msg,/一致/);
- await f.reconcile();await f.save();assert.equal(f.closed(),1);assert.equal(t.db.puts,1);
+ await f.reconcile();assert.equal(await f.save(),true);assert.equal(f.closed(),0);assert.equal(t.db.puts,1);
  const before=JSON.parse(t.db.raw),row=before.variableExpenses[0];
  assert.equal(row.total,315);assert.equal(row.tocchan,47);assert.equal(row.sae,268);assert.equal(row.items.length,4);assert.equal(row.receiptTotal,315);
  assert.equal(row.items[1].tocchan,0);assert.equal(row.items[1].sae,220);assert.equal(row.items[3].name,receipt.RECEIPT_ADJUSTMENT_NAME);
@@ -195,7 +195,7 @@ const fixtureRows=[
  assert.equal(summary.variable.total,315);assert.equal(summary.interPerson,268);
  // Edit only name/settled state using the real saved-item initializer.
  const edit=expenseForm(t,{item:row,name:'synthetic receipt edited',settled:true});
- await edit.save();assert.equal(edit.closed(),1);
+ assert.equal(await edit.save(),true);assert.equal(edit.closed(),0);
  const edited=JSON.parse(t.db.raw),editedRow=edited.variableExpenses[0];
  assert.equal(editedRow.id,row.id);assert.equal(editedRow.total,315);
  assert.deepEqual(editedRow.items,row.items);assert.equal(finance.calculateHouseholdTotals(master,edited).interPerson,0);
