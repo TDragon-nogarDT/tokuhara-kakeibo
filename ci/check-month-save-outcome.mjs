@@ -179,7 +179,7 @@ function expenseForm(t,{item=null,rows,target='315',date=month+'-03',income=fals
  return {reconcile:()=>vm.runInContext('applyReceiptDiff()',ctx),save:()=>vm.runInContext('doSave()',ctx),rows:()=>vm.runInContext('JSON.stringify(items)',ctx),closed:()=>closed,saved:()=>saved,prompts:()=>prompts,notices};
 }
 const fixtureRows=[
- {id:1,name:'food',amt:'100',tax:'8',cat:'food',sp:'half'},
+ {id:1,name:'food',amt:'100',tax:'8',cat:'food',sub:'snacks',sp:'half'},
  {id:2,name:'daily',amt:'200',tax:'10',cat:'daily',sp:'custom',tc:'0',sa:'220'},
  {id:3,name:'discount',amt:'-15',tax:'inc',cat:'food',sp:'half'}
 ];
@@ -189,7 +189,7 @@ const fixtureRows=[
  await f.reconcile();assert.equal(await f.save(),true);assert.equal(f.closed(),0);assert.equal(t.db.puts,1);
  const before=JSON.parse(t.db.raw),row=before.variableExpenses[0];
  assert.equal(row.total,315);assert.equal(row.tocchan,47);assert.equal(row.sae,268);assert.equal(row.items.length,4);assert.equal(row.receiptTotal,315);
- assert.equal(row.items[1].tocchan,0);assert.equal(row.items[1].sae,220);assert.equal(row.items[3].name,receipt.RECEIPT_ADJUSTMENT_NAME);
+ assert.equal(row.items[0].subcategory,"snacks");assert.equal(row.items[1].tocchan,0);assert.equal(row.items[1].sae,220);assert.equal(row.items[3].name,receipt.RECEIPT_ADJUSTMENT_NAME);
  const master={advanceTransfer:230000,fixedExpenses:[],subscriptions:[],savings:[]};
  let summary=finance.calculateHouseholdTotals(master,before);
  assert.equal(summary.variable.total,315);assert.equal(summary.interPerson,268);

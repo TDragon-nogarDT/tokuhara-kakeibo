@@ -60,7 +60,7 @@ const title=html.match(/<title>[^<]*<\/title>/)?.[0];
 html=unique(html,title,'<title>【検証環境】家計管理 '+version+'</title>');
 const manifest=html.match(/<link rel="manifest" href="data:application\/manifest\+json,[^"]*"[^>]*>/)?.[0];
 html=unique(html,manifest,'<link rel="manifest" href="data:application/manifest+json,'+encodeURIComponent(JSON.stringify({name:'家計管理 検証環境',short_name:'家計・検証',start_url:'/',scope:'/',display:'standalone',background_color:'#0A1929',theme_color:'#1565C0'}))+'" />');
-html=unique(html,'</head>','<style id="staging-ribbon-style">body::after{content:"検証環境 '+version+'｜本番データは使用しない";position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#a43a0b;color:white;text-align:center;font:600 13px/24px Arial,sans-serif;pointer-events:none}</style>\n</head>');
+html=unique(html,'</head>','<style id="staging-ribbon-style">:root{--tk-staging-ribbon-offset:72px}body::after{content:"検証環境 '+version+'｜本番データは使用しない";position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#a43a0b;color:white;text-align:center;font:600 13px/24px Arial,sans-serif;pointer-events:none}</style>\n</head>');
 html=replaceImportMap(html,files,version);
 const changed=scripts(html);
 assert(changed.length===oldScripts.length,'Script count changed');

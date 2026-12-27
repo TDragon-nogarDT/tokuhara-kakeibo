@@ -189,6 +189,24 @@ export function buildSharedExpensePayload({
   };
 }
 
+// Category-only projection. Never modify a receipt or the settlement ledger.
+const categoryIds=new Set(["food","dining","daily","transport","clothing","entertainment","travel","health","education","gift","furniture","other","invest","insurance","business","unclassified","beauty","housing","utilities","communication","tax"]);
+export const expenseCategoryId=id=>categoryIds.has(id)?id:"unclassified";
+export function expenseCategoryParts(row,{shared=true}={}){
+  if(!row||typeof row.total!=="number"||!Number.isFinite(row.total))return [];
+  const finite=n=>typeof n==="number"&&Number.isFinite(n);
+  const same=(a,b)=>finite(a)&&finite(b)&&Math.abs(a-b)<1e-7;
+  const shareKeys=shared?["tocchan","sae"].filter(k=>row[k]!=null):[];
+  const keys=["total",...shareKeys];
+  const part=(source,category)=>({category,total:source.total,tocchan:shared&&finite(source.tocchan)?source.tocchan:0,sae:shared&&finite(source.sae)?source.sae:0,...(category!=="unclassified"&&typeof source.subcategory==="string"&&source.subcategory?{subcategory:source.subcategory}:{})});
+  const hasItems=Array.isArray(row.items)&&row.items.length>0;
+  if(!hasItems||row.isIncome)return [part(row,expenseCategoryId(row.category))];
+  const valid=row.items.every(item=>item&&keys.every(k=>finite(item[k])))&&keys.every(k=>same(row.items.reduce((n,item)=>n+item[k],0),row[k]));
+  // Do not guess which category owns a difference or missing historical amounts.
+  // Keep the full recorded receipt amount (and shares) in unclassified instead.
+  if(!valid)return [part(row,"unclassified")];
+  return row.items.map(item=>part(item,expenseCategoryId(item.category)));
+}
 export function sumAmounts(entries = [], mapper = (entry) => entry) {
   return entries.reduce((sum, entry) => {
     const value = mapper(entry) || {};
@@ -283,14 +301,14 @@ export function calculateHouseholdTotals(master, monthData, forceLive = false) {
   const tocchanRequired = savingsTotal.tocchan + tocchanSharedBurden;
   const saeRequired = savingsTotal.sae + saeSharedBurden;
 
-  const catTotals = {};
-  variableExpenses.forEach((item) => {
-    const category = item.category || "other";
+  const catTotals = Object.create(null);
+  for (const item of variableExpenses) for (const part of expenseCategoryParts(item)) {
+    const category = part.category;
     catTotals[category] ||= { total: 0, tocchan: 0, sae: 0 };
-    catTotals[category].total += item.total || 0;
-    catTotals[category].tocchan += item.tocchan || 0;
-    catTotals[category].sae += item.sae || 0;
-  });
+    catTotals[category].total += part.total;
+    catTotals[category].tocchan += part.tocchan;
+    catTotals[category].sae += part.sae;
+  }
 
   const tocchanPaidForSae = routes.tocchanClaims.reduce((sum, item) => sum + (item.sae || 0), 0);
   const saePaidForTocchan = routes.saeClaims.reduce((sum, item) => sum + (item.tocchan || 0), 0);
@@ -434,7 +452,7 @@ export function buildSharedYearReport({year,currentMonth,records,master}) {
     result.months.push({month,variable,special,regular:variable-special,savings});
     result.variableSum+=variable;result.specialSum+=special;result.regularSum+=variable-special;
     if(savings!==null&&Number.isFinite(savings)){result.savingsSum+=savings;result.savingsKnown++;}
-    for(const row of rows){const cat=typeof row.category==='string'&&row.category?row.category:'other';result.catTotals[cat]=(result.catTotals[cat]||0)+row.total;}
+    for(const row of rows)for(const part of expenseCategoryParts(row)){const cat=part.category;result.catTotals[cat]=(result.catTotals[cat]||0)+part.total;}
   }
   return result;
 }
@@ -741,18 +759,22 @@ export function queryHouseholdReport({question,currentMonth,records,categories=[
     if(!values||!values.every(r=>reportDate(r.date,m))){missing.push(m);continue;}
     observed.push(m);
     for(const r of values){
-      if(r.isIncome||scope==='special'&&!r.special||scope==='regular'&&r.special||scope==='category'&&r.category!==category||scope==='merchant'&&!(typeof r.name==='string'&&r.name.normalize('NFKC').includes(merchant)))continue;
-      rows.push({name:typeof r.name==='string'&&r.name?r.name:'名称なし',date:r.date,total:r.total,category:labels.has(r.category)?r.category:null});
+      if(r.isIncome||scope==='special'&&!r.special||scope==='regular'&&r.special||scope==='merchant'&&!(typeof r.name==='string'&&r.name.normalize('NFKC').includes(merchant)))continue;
+      const parts=expenseCategoryParts(r);
+      const selected=scope==='category'?parts.filter(p=>p.category===category):parts;
+      if(scope==='category'&&!selected.length)continue;
+      // Count receipts, not individual items. Only category sum uses allocated item amounts.
+      rows.push({name:typeof r.name==='string'&&r.name?r.name:'名称なし',date:r.date,total:scope==='category'?reportSum(selected):r.total,category:labels.has(r.category)?r.category:null,parts});
     }
   }
   const total=observed.length?(fixed?fixedAmounts.reduce((a,b)=>a+b,0):reportSum(rows)):null;
   if(total!==null&&!Number.isFinite(total))return fail('金額が集計可能な範囲を超えています。');
   const breakdown=new Map();
-  if(kind==='categories')for(const row of rows){const key=row.category;breakdown.set(key,(breakdown.get(key)||0)+row.total);}
+  if(kind==='categories')for(const row of rows)for(const part of row.parts){const key=labels.has(part.category)?part.category:null;breakdown.set(key,(breakdown.get(key)||0)+part.total);}
   if([...breakdown.values()].some(v=>!Number.isFinite(v)))return fail('金額が集計可能な範囲を超えています。');
   return {kind,label,months,observed,missing,total,count:observed.length&&!fixed?rows.length:null,
     breakdown:[...breakdown].map(([key,total])=>({label:labels.get(key)||'未分類',total})).sort((a,b)=>b.total-a.total),
-    top:kind==='top'?rows.filter(r=>r.total>0).sort((a,b)=>b.total-a.total||a.date.localeCompare(b.date)).slice(0,5):[]};
+    top:kind==='top'?rows.filter(r=>r.total>0).sort((a,b)=>b.total-a.total||a.date.localeCompare(b.date)).slice(0,5).map(({parts,...row})=>row):[]};
 }
 
 // Display-only whole-yen transfer instructions. Keep recorded shares and raw balances unchanged.
