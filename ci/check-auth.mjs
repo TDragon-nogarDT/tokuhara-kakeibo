@@ -48,7 +48,7 @@ const calls=[...html.matchAll(/fetch\(AI_PROXY_URL,\{/g)];
 assert.equal(calls.length,1,'AI network entry point must remain centralized');
 assert.equal([...html.matchAll(/await tkAiRequest\(/g)].length,5,'AI feature count changed; review');
 assert(source.includes('const headers=await getAiHeaders();')&&source.includes('fetch(AI_PROXY_URL,{method:"POST",headers,'));
-assert.equal([...html.matchAll(/await qh\("店名と品目名をAIに送信してカテゴリを提案します。"/g)].length,2);
+assert.equal([...html.matchAll(/await qh\("店名と品目名をAIに送信して大分類・詳細分類を提案します。"/g)].length,2);
 assert.equal([...html.matchAll(/tkValidateAiFile\(file\);mediaType=await tkAiFileMediaType\(file\)\}catch/g)].length,2);
 const sessionSource=extract('// Authentication boundary:','function tkWriteBaselineKey(key)');
 const validReply={type:'message',content:[{type:'text',text:'synthetic response'}],stop_reason:'end_turn'};
@@ -86,11 +86,12 @@ if(staging){
  }
 }
 // Monthly insight special-expense records must not export free-text names or memos.
-const start=html.indexOf('spList=vg.filter(tt=>tt.special).map(');
+const start=html.indexOf('spList=vg.filter(tt=>tt.special).flatMap(');
 const end=html.indexOf(',sa={};',start);
-assert(start>=0&&end>start&&html.indexOf('spList=vg.filter(tt=>tt.special).map(',start+1)===-1);
+assert(start>=0&&end>start&&html.indexOf('spList=vg.filter(tt=>tt.special).flatMap(',start+1)===-1);
 const expression=html.slice(start+'spList='.length,end);
-const anonymized=vm.runInNewContext(expression,{vg:[{special:true,name:'PRIVATE_NAME',memo:'PRIVATE_MEMO',category:'food',total:123},{special:false,name:'PRIVATE_NORMAL',category:'food',total:999}],xu:k=>k});
+const {expenseCategoryParts}=await import(new URL("../finance-core.mjs",import.meta.url));
+const anonymized=vm.runInNewContext(expression,{vg:[{special:true,name:'PRIVATE_NAME',memo:'PRIVATE_MEMO',category:'food',total:123},{special:false,name:'PRIVATE_NORMAL',category:'food',total:999}],xu:k=>k,expenseCategoryParts});
 assert.deepEqual(JSON.parse(JSON.stringify(anonymized)),[{カテゴリ:'food',合計:123}]);
 assert(!JSON.stringify(anonymized).includes('PRIVATE'));
 const validators=aiSetup();

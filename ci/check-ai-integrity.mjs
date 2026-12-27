@@ -24,7 +24,7 @@ for(const input of [null,{},[null],[{i:0,c:'food'}],[{i:3,c:'food'}],[{i:1.1,c:'
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 assert.equal(html.split('import { tkValidateAiFile, tkAiCategoryMap, tkAiFileMediaType, tkAiReadErrorMessage } from "./ai-integrity.mjs";').length,2);
 assert.equal([...html.matchAll(/\btkValidateAiFile\(file\)/g)].length,2);
-assert.equal([...html.matchAll(/\btkAiCategoryMap\(parsed,items\.length,/g)].length,2);
+assert.equal([...html.matchAll(/\btkAiCategoryMap\(parsed,snapshot\.length,/g)].length,2);
 
 // Synthetic signatures only. No use of real receipt data or network calls.
 const samples={
@@ -105,7 +105,7 @@ for(const handler of handlers){
     return {content:[{text:scenario==='parse'?'bad json':'{"total":101,"category":"other","items":[]}'}]};
    },
    tkParseReceiptTotal:n=>n, setReceiptTotal:()=>{},setSn:()=>{},setDt:()=>{},
-   items:[{id:1,cat:'other'}],upd:()=>{},
+   items:[{id:1,cat:'other'}],reportCategories:[{id:'other'},{id:'food'},{id:'unclassified'}],upd:()=>{},
   });
   await vm.runInContext(handler+'\nonPhoto({target:{files:[file]}})',context);
   assert.deepEqual(preparedCalls,['unsupported','cancel'].includes(scenario)?[]:[actual]);
@@ -127,3 +127,62 @@ for(const handler of handlers){
  }
 }
 console.log('PASS: AI file input boundaries, binary MIME signatures, safe error classification, JPEG preparation, unchanged PDF bytes, consent and both actual receipt handlers with mocked AI');
+
+const master=JSON.parse(html.match(/tkCategorySubs=(\{[^\n]+?\}),tkCategoryOrder=/)[1]);
+const categoryIds=[...Object.keys(master),'other','unclassified'];
+const detailMap=tkAiCategoryMap([
+ {i:1,c:'food',s:'snacks'},{i:2,c:'dining',s:'cafe'},{i:3,c:'entertainment',s:'toys'},
+ {i:4,c:'food',s:'cafe'},{i:5,c:'food',s:'__proto__'},{i:6,c:'other'},{i:7,c:'food',s:'unknown'}
+],7,categoryIds,master);
+assert.deepEqual({...detailMap},{1:{cat:'food',sub:'snacks'},2:{cat:'dining',sub:'cafe'},3:{cat:'entertainment',sub:'toys'},4:{cat:'food',sub:''},5:{cat:'food',sub:''},6:{cat:'other',sub:''},7:{cat:'food',sub:''}});
+assert.throws(()=>tkAiCategoryMap([{i:1,c:'unknown',s:'snacks'}],1,categoryIds,master));
+const catHandlers=[...html.matchAll(/const onAiCat=async\(\)=>\{[\s\S]*?\n\};/g)].map(m=>m[0]);
+assert.equal(catHandlers.length,2);
+for(const handler of catHandlers){
+ for(const scenario of ['normal','invalid-detail','invalid-major','malformed','http','stage','off','cancel','stale','stale-store','duplicate','unknown','adjustment']){
+  const calls=[],loading=[],messages=[],consents=[];
+  const items=[{id:1,name:'架空グミ',cat:'food',sub:'ingredients',amt:'123',tax:'inc',tc:60,sa:63},
+   {id:2,name:'架空カフェ',cat:'daily',sub:'goods',amt:'456',tax:'8'},
+   {id:3,name:'架空ガチャ',cat:'other',sub:'',amt:'300',tax:'inc'},
+   {id:4,name:'調整',cat:'other',sub:'',amt:'-1',tax:'inc'}];
+  const sn='架空店舗';
+  let rows=items;
+  const latest={current:{sn,items}},gate={current:false};
+  const normal=[{i:1,c:'food',s:'snacks'},{i:2,c:'dining',s:'cafe'},{i:3,c:'entertainment',s:'toys'},{i:4,c:'food',s:'snacks'}];
+  const context=vm.createContext({
+   sn,items,aiGate:gate,aiLatest:latest,tkAiCategoryMap,tkCategorySubs:master,
+   reportCategories:categoryIds.map(id=>({id,label:id})),tkReceiptAdjustmentName:'調整',
+   AI_PROXY_URL:scenario==='stage'?'https://staging-ai-disabled.invalid/forbidden':'https://synthetic.invalid/',
+   Ka:()=>scenario!=='off',qh:async value=>{consents.push(value);return scenario!=='cancel'},
+   setAiLoad:v=>loading.push(v),setAiMsg:v=>messages.push(v),setItems:f=>{rows=f(rows)},
+   tkAiRequest:async body=>{
+    calls.push(body);assert.match(body.messages[0].content,/snacks=菓子・間食/);assert(!body.messages[0].content.includes('"amt"'));
+    if(scenario==='http')throw Error('AI通信に失敗しました (HTTP 429)');
+    if(scenario==='stale'){rows=items.map((r,i)=>i===0?{...r,sub:'drinks'}:r);latest.current.items=rows;}
+    if(scenario==='stale-store')latest.current.sn='変更済';
+    const parsed=scenario==='invalid-detail'?[{i:1,c:'food',s:'cafe'},{i:2,c:'dining',s:'bad'}]:
+     scenario==='invalid-major'?[{i:1,c:'invalid',s:'snacks'}]:
+     scenario==='unknown'?[{i:1,c:'unclassified',s:''}]:
+     scenario==='adjustment'?[normal[3]]:normal;
+    return {content:[{text:scenario==='malformed'?'PRIVATE':JSON.stringify(parsed)}]};
+   }
+  });
+  await vm.runInContext(handler+'\n'+(scenario==='duplicate'?'Promise.all([onAiCat(),onAiCat()])':'onAiCat()'),context);
+  const blocked=['stage','off','cancel'].includes(scenario);
+  assert.equal(calls.length,blocked?0:1);assert.equal(gate.current,false);
+  assert.equal(consents.length,['stage','off'].includes(scenario)?0:1);
+  assert.deepEqual(loading,['stage','off'].includes(scenario)?[]:[true,false]);
+  assert(!messages.join(' ').includes('PRIVATE'));
+  if(['normal','duplicate'].includes(scenario)){
+   assert.deepEqual(JSON.parse(JSON.stringify(rows)),[{...items[0],cat:'food',sub:'snacks'},{...items[1],cat:'dining',sub:'cafe'},{...items[2],cat:'entertainment',sub:'toys'},items[3]]);
+   assert.match(messages.at(-1),/詳細分類 3 件/);
+  }else if(scenario==='invalid-detail'){
+   assert.equal(rows[0].sub,'ingredients');assert.equal(rows[1].cat,'dining');assert.equal(rows[1].sub,'');
+  }else if(scenario==='stale')assert.equal(rows[0].sub,'drinks');
+  else assert.equal(rows,items,scenario);
+  if(scenario==='stage')assert.match(messages.at(-1),/検証環境ではAI分類提案は無効/);
+  if(scenario==='http')assert.match(messages.at(-1),/HTTP 429/);
+ }
+}
+assert.equal((html.match(/className:"tk-ai-category-status"/g)||[]).length,1);
+console.log('PASS: both expense forms suggest validated optional subcategories, retain amounts, reject late/invalid results, prevent duplicate calls and disable live AI in staging');
