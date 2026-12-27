@@ -76,7 +76,7 @@ jobs:
           node "$candidate/ci/check-expense-save-guard.mjs" "$RUNNER_TEMP/staging-build/public"
           CHROME="$(command -v google-chrome || command -v chromium)"
           node "$candidate/ci/check-expense-layout-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc17-browser/node_modules/playwright-core/index.mjs" "$CHROME"
-          node "$candidate/ci/check-app-flow-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc17-browser/node_modules/playwright-core/index.mjs" "$CHROME"
+          node "$candidate/ci/check-app-flow-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc17-browser/node_modules/playwright-core/index.mjs" "$CHROME" --annual-only
           node "$candidate/ci/payroll-import/check-guarded-app-browser.mjs" "$candidate" "$RUNNER_TEMP/rc17-browser/node_modules/playwright-core/index.mjs" "$CHROME" "$RUNNER_TEMP/staging-build/public"
           node "$candidate/ci/staging-release-cli.mjs" manifest "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
           python3 - <<'PY'

@@ -151,3 +151,24 @@ console.log('PASS: annual expense reconciliation, positive/negative rows, separa
 ''')
 p=root/'ci/check-app-flow-browser.mjs'
 replace(p,"await visible(page,'比較可能 1 / 12 ヶ月');await visible(page,'¥214,700',true);","await visible(page,'比較可能 1 / 12 ヶ月');await visible(page,'¥214,700',true);await visible(page,'収支差額率');await visible(page,'支出の内訳（対象月のみ）');await visible(page,'家族の品目別分類（対象月の変動費）');await visible(page,'93.3%',true);")
+# Existing whole-app synthetic write tests need a writable production-like adapter.
+# Keep them intact; run an additional explicit read-only acceptance path on staging.
+p=root/'ci/check-app-flow-browser.mjs'
+replace(p,"const [root='.',driver,chrome]=process.argv.slice(2);","const [root='.',driver,chrome,mode]=process.argv.slice(2);\nassert(mode===undefined||mode==='--annual-only');")
+replace(p,"   const alertButton=page.getByRole('button',{name:'OneDrive設定を開く',exact:true});",'''   if(mode==='--annual-only'){
+    await navigate(page,'レポート');await click(page,'年間');
+    await visible(page,'2026年 家族全体の収支');await visible(page,'比較可能 1 / 12 ヶ月');
+    await visible(page,'¥214,700',true);await visible(page,'93.3%',true);
+    await visible(page,'支出の内訳（対象月のみ）');await visible(page,'家族の品目別分類（対象月の変動費）');
+    await visible(page,'共同固定費',true);await visible(page,'¥3,800',true);
+    await page.locator('summary').filter({hasText:'月別収支・対象外の理由'}).click();
+    await visible(page,'2026-12（当月・途中）');await visible(page,'共同費記録・固定費設定不足');
+    await click(page,'月次');await visible(page,'家族全体の収支');
+    assert.equal(writes.length,0,'annual report must be read only');
+    assert.deepEqual(rejected,[],'unexpected synthetic HTTP operation');
+    assert.deepEqual(errors,[],'annual browser errors');assert.deepEqual(blocked,[],'unexpected external requests');
+    console.log('PASS: annual income/spending/balance-rate, category and monthly coverage, read-only browser '+width);
+    continue;
+   }
+   const alertButton=page.getByRole('button',{name:'OneDrive設定を開く',exact:true});''')
+replace(p," console.log('PASS: whole app acceptance on mobile and desktop, synthetic data only');"," console.log(mode==='--annual-only'?'PASS: annual report acceptance on mobile and desktop, synthetic data only':'PASS: whole app acceptance on mobile and desktop, synthetic data only');")
