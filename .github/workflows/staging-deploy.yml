@@ -29,14 +29,14 @@ jobs:
         with:
           node-version: '24'
       # Pinned current production source is used only as a read-only baseline.
-      # Only reviewed RC15 category changes are applied in a temporary checkout; never publish to production.
+      # Only reviewed RC15 category and RC16 AI classification changes are applied in a temporary checkout; never publish to production.
       - name: Checkout pinned RC14 production source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: a41f2a4b4d3a5ae38a1348fe07441f00f7f1285c
           path: reviewed-source
           persist-credentials: false
-      - name: Reconstruct and test reviewed RC15 source (no cloud credentials)
+      - name: Reconstruct and test reviewed RC16 source (no cloud credentials)
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -44,11 +44,13 @@ jobs:
           python3 category-stage/apply.py reviewed-source
           python3 category-stage/classification.py reviewed-source
           node reviewed-source/ci/prepare-release-shell.mjs reviewed-source v2026.12.27.PAYROLL-PDF-RC15
+          python3 category-ai-stage/apply.py reviewed-source
+          node reviewed-source/ci/prepare-release-shell.mjs reviewed-source v2026.12.27.CATEGORY-AI-RC16
           node reviewed-source/ci/check-expense-save-guard.mjs reviewed-source
           node reviewed-source/ci/check-release-suite.mjs source reviewed-source
-          npm install --prefix "$RUNNER_TEMP/rc15-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
+          npm install --prefix "$RUNNER_TEMP/rc16-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
           CHROME="$(command -v google-chrome || command -v chromium)"
-          bash reviewed-source/ci/payroll-import/run-isolated-tests.sh "$RUNNER_TEMP/rc15-browser/node_modules/playwright-core/index.mjs" "$CHROME"
+          bash reviewed-source/ci/payroll-import/run-isolated-tests.sh "$RUNNER_TEMP/rc16-browser/node_modules/playwright-core/index.mjs" "$CHROME"
       - name: Recover verified public staging client configuration
         run: |
           set -euo pipefail
@@ -76,20 +78,20 @@ jobs:
           node "$candidate/ci/check-release-suite.mjs" staging "$RUNNER_TEMP/staging-build/public"
           node "$candidate/ci/check-expense-save-guard.mjs" "$RUNNER_TEMP/staging-build/public"
           CHROME="$(command -v google-chrome || command -v chromium)"
-          node "$candidate/ci/check-expense-layout-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc15-browser/node_modules/playwright-core/index.mjs" "$CHROME"
-          node "$candidate/ci/payroll-import/check-guarded-app-browser.mjs" "$candidate" "$RUNNER_TEMP/rc15-browser/node_modules/playwright-core/index.mjs" "$CHROME" "$RUNNER_TEMP/staging-build/public"
+          node "$candidate/ci/check-expense-layout-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc16-browser/node_modules/playwright-core/index.mjs" "$CHROME"
+          node "$candidate/ci/payroll-import/check-guarded-app-browser.mjs" "$candidate" "$RUNNER_TEMP/rc16-browser/node_modules/playwright-core/index.mjs" "$CHROME" "$RUNNER_TEMP/staging-build/public"
           node "$candidate/ci/staging-release-cli.mjs" manifest "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
           python3 - <<'PY'
           import json, os, pathlib
-          expected_path = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'category-stage' / 'expected-stage.json'
+          expected_path = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'category-ai-stage' / 'expected-stage.json'
           import hashlib
           expected_bytes = expected_path.read_bytes()
-          assert hashlib.sha256(expected_bytes).hexdigest() == 'b1be58e2c69e25e69eff1a3f40e2354337167ef3c747872e1a3a61a0fa5d864f'
+          assert hashlib.sha256(expected_bytes).hexdigest() == 'ab779bad808c95bf57bda20e11623eab32ca3fc0f5929b0d0e4cc7f1910e24cb'
           expected = json.loads(expected_bytes)
           generated = json.loads((pathlib.Path(os.environ['RUNNER_TEMP']) / 'staging-manifest.json').read_text())
           assert generated['origin'] == 'https://tokuhara-kakeibo-staging.web.app'
-          assert generated['files'] == expected, 'Build differs from the 24 reviewed RC15 public files; do not publish'
-          print('PASS: all 24 SHA-256 digests match the reviewed RC15 staging files')
+          assert generated['files'] == expected, 'Build differs from the 24 reviewed RC16 public files; do not publish'
+          print('PASS: all 24 SHA-256 digests match the reviewed RC16 staging files')
           PY
       - name: Install pinned Firebase CLI before authentication
         run: npm install --global --no-audit --no-fund firebase-tools@15.38.1
