@@ -153,3 +153,8 @@ s=rep(s,'const dom=flatten(tree);','''const dom=flatten(tree);
  assert.equal(!!notice,isStage);
  if(notice){assert.equal(notice.props.role,'status');assert.match(notice.props.children,/検証環境ではAI分類提案は無効/);}''')
 p.write_text(s)
+# The payroll regression harness also runs on later application-wide release candidates.
+for name in ['check-guarded-app-browser.mjs','check-release-monthly-ledger-browser.mjs','check-release-annual-ledger-browser.mjs']:
+ p=root/'ci/payroll-import'/name;s=p.read_text()
+ s=rep(s,r'\.PAYROLL-PDF-RC\d+',r'\.(?:PAYROLL-PDF-RC\d+|CATEGORY-AI-RC16)')
+ p.write_text(s)
