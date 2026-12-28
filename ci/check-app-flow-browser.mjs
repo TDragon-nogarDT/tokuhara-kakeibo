@@ -13,7 +13,7 @@ import {syntheticAcceptance} from './synthetic-acceptance.mjs';
 import {publicModules} from './public-files.mjs';
 
 const [root='.',driver,chrome,mode]=process.argv.slice(2);
-assert(mode===undefined||mode==='--annual-only'||mode==='--yoy-only');
+assert(mode===undefined||mode==='--annual-only'||mode==='--yoy-only'||mode==='--budget-only');
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 let harness=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].find(m=>m[2].includes('function xde(')&&m[2].includes('function TkLocalQuery('))?.[2];
 assert(harness,'Missing bundled app root');
@@ -152,6 +152,7 @@ try{
  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
  for(const width of [412,1366]){
   reset();
+  if(mode==='--budget-only')records.set('tokuhara-master-v2',JSON.stringify({...fixture.master,budgets:{food:3000,other:10000,dining:0}}));
   if(mode==='--yoy-only'){
    const current='2026-11',prior='2025-11';
    for(const m of [current,prior]){
@@ -177,6 +178,25 @@ try{
    await page.goto(origin);
    await monthSelect(page).waitFor({state:'visible'});assert.equal(await monthSelect(page).inputValue(),fixture.month);
    await visible(page,'家族全体の収支');await visible(page,'¥230,000',true);await visible(page,'¥15,300',true);await visible(page,'¥214,700',true);
+   if(mode==='--budget-only'){
+    await navigate(page,'共同費');
+    await click(page,'💳 変動費');
+    const panel=page.getByRole('region',{name:'共同変動費の予算・実績'});
+    await panel.getByText('¥3,800',{exact:true}).first().waitFor({state:'visible'});
+    await panel.getByText('¥13,000',{exact:true}).waitFor({state:'visible'});
+    await panel.getByText('1件',{exact:true}).waitFor({state:'visible'});
+    await panel.getByText('カテゴリ別の予算・実績（超過優先）',{exact:true}).click();
+    await panel.getByText('超過 ¥800',{exact:true}).waitFor({state:'visible'});
+    await navigate(page,'レポート');await click(page,'月次');
+    await panel.getByText('¥13,000',{exact:true}).waitFor({state:'visible'});
+    await monthSelect(page).selectOption(fixture.prior);
+    await panel.getByText('当時の予算記録がないため実績のみ表示します。現在の予算は遡及適用しません。',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await panel.getByText('¥13,000',{exact:true}).count(),0);
+    assert.equal(writes.length,0,'budget comparison must be read only');
+    assert.deepEqual(rejected,[]);assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
+    console.log('PASS: budget comparison, per-category excess and historical record limit, shared and report routes, read-only '+width);
+    continue;
+   }
    if(mode==='--yoy-only'){
     await navigate(page,'レポート');await click(page,'年間');
     await visible(page,'比較可能 2 / 12 ヶ月');
@@ -321,5 +341,5 @@ try{
    console.log('PASS: month isolation, reload persistence and network boundaries '+width);
   }finally{await context.close();}
  }
- console.log(mode==='--yoy-only'?'PASS: year-over-year acceptance on mobile and desktop, synthetic data only':mode==='--annual-only'?'PASS: annual report acceptance on mobile and desktop, synthetic data only':'PASS: whole app acceptance on mobile and desktop, synthetic data only');
+ console.log(mode==='--budget-only'?'PASS: budget acceptance on mobile and desktop, synthetic data only':mode==='--yoy-only'?'PASS: year-over-year acceptance on mobile and desktop, synthetic data only':mode==='--annual-only'?'PASS: annual report acceptance on mobile and desktop, synthetic data only':'PASS: whole app acceptance on mobile and desktop, synthetic data only');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

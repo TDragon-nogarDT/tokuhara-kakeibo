@@ -105,3 +105,30 @@ assert.equal(buildHouseholdYearComparison({...cInput,year:'2027'}).eligible,0);
 assert.equal(buildHouseholdYearComparison({...cInput,currentMonth:'2027-01'}).eligible,12);
 assert.equal(annual2.months.find(m=>m.month===f.prior).variableParts.reduce((n,p)=>n+p.total,0),4300);
 console.log('PASS: same elapsed months only, prior-year gaps, signed refunds, legacy dining grouping, zero/negative base, no imputation, no mutation');
+
+
+const {buildSharedBudgetReport}=await import(pathToFileURL(path.resolve(root,'finance-core.mjs')).href);
+const budgetInput={month:f.month,currentMonth:f.month,master:{budgets:{food:3000,dining:1000,daily:0,health:100}},data:{variableExpenses:[
+ {total:4000,category:'food',items:[{total:3500,category:'food'},{total:500,category:'dining'}]},
+ {total:-100,category:'food'}, {total:700,category:'daily'}, {total:80,category:'food',items:[{total:10,category:'food'}]},
+ {total:25000,category:'food',special:true},{total:-1000,category:'food',isIncome:true}
+]}};
+const budgetBefore=JSON.stringify(budgetInput),br=buildSharedBudgetReport(budgetInput);
+assert.equal(br.status,'ready');assert.equal(br.ordinary,4680);assert.equal(br.special,25000);
+assert.equal(br.totalBudget,4100);assert.equal(br.budgetedActual,3900);assert.equal(br.remaining,200);assert.equal(br.unbudgetedActual,780);assert.equal(br.exceeded,1);
+assert.equal(br.categories[0].category,'food');assert.equal(br.categories[0].remaining,-400);
+assert.equal(br.categories.find(x=>x.category==='dining').remaining,500);
+assert.equal(br.categories.find(x=>x.category==='unclassified').actual,80);
+assert.equal(br.categories.find(x=>x.category==='daily').budget,null);
+assert.equal(br.categories.find(x=>x.category==='health').actual,0);
+assert.equal(buildSharedBudgetReport({...budgetInput,month:f.prior}).status,'missing-budget');
+assert.equal(buildSharedBudgetReport({...budgetInput,month:f.prior,data:{...budgetInput.data,_masterSnapshot:{budgets:{food:5000}}}}).totalBudget,5000);
+assert.equal(buildSharedBudgetReport({...budgetInput,month:'2027-01'}).status,'future');
+assert.equal(buildSharedBudgetReport({...budgetInput,loaded:false}).status,'loading');
+assert.equal(buildSharedBudgetReport({...budgetInput,data:null}).status,'unavailable');
+assert.equal(buildSharedBudgetReport({...budgetInput,master:{budgets:{food:-1}}}).status,'invalid-budget');
+assert.equal(buildSharedBudgetReport({...budgetInput,master:{budgets:{food:0}}}).remaining,null);
+assert.equal(buildSharedBudgetReport({...budgetInput,master:{budgets:{food:0}}}).unbudgetedActual,4680);
+assert.equal(buildSharedBudgetReport({...budgetInput,data:{variableExpenses:[]}}).ordinary,0);
+assert.equal(JSON.stringify(budgetInput),budgetBefore);
+console.log('PASS: monthly budget scope, split items, deductions/refunds, excluded income and special expenses, unclassified, separate food/dining, past snapshot, future/missing/invalid records, no mutation');

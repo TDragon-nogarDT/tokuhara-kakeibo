@@ -86,9 +86,9 @@ assert(cardStart>=0&&cardEnd>cardStart);
 const renderCtx=vm.createContext({insight:report,A:{Fragment:'fragment'},h:{t1:'white',t2:'gray',t3:'gray'},_e:x=>x,se:v=>'¥'+v,u:{jsx:(tag,props)=>({tag,props}),jsxs:(tag,props)=>({tag,props})}});
 vm.runInContext(html.slice(cardStart,cardEnd),renderCtx);
 const card=vm.runInContext('JSON.stringify(TkSpendingInsight({insight,loading:false,budgets:{food:10000}}))',renderCtx);
-assert(card.includes('¥2937')&&card.includes('¥1400')&&card.includes('¥10000')&&card.includes('+¥400'));
+assert(card.includes('¥2937')&&card.includes('¥1400')&&card.includes('+¥400'));
 assert(vm.runInContext('JSON.stringify(TkSpendingInsight({insight:null,loading:false}))',renderCtx).includes('集計できません'));
-console.log('PASS: actual bundled insight card displays estimate, comparable amount, budget reference and unavailable state');
+console.log('PASS: actual bundled insight card displays estimate, comparable amount and unavailable state');
 
 // Settlement basis must describe the exact existing balance and inter-person claims.
 const {buildSettlementBasis}=await load('finance-core.mjs');

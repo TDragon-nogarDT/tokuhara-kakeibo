@@ -434,6 +434,38 @@ export function buildSharedSpendingInsight({month,today,data,previousData}) {
   return {ordinary,current,day,days,actualToDate,forecast:current&&validCurrent&&actualToDate>=0&&elapsedRows.some(r=>!r.special&&!r.isIncome)?Math.round(actualToDate/day*days):null,
     comparison:comparedPrevious===null?null:{previousMonth,throughDay:comparableDay,current:comparedCurrent,previous:comparedPrevious,difference:comparedCurrent-comparedPrevious}};
 }
+
+// Read-only monthly budget comparison. Keep legacy food/dining budget IDs
+// distinct even when category reports group them under food.
+export function buildSharedBudgetReport({month,currentMonth,data,master,loaded=true}){
+  if(!reportMonthKey(month)||!reportMonthKey(currentMonth))return {status:"unavailable"};
+  if(month>currentMonth)return {status:"future"};
+  if(!loaded)return {status:"loading"};
+  const source=reportRows(data);
+  if(!source)return {status:"unavailable"};
+  const rows=source.filter(r=>!r.isIncome),ordinary=rows.filter(r=>!r.special);
+  const actuals=new Map();
+  for(const row of ordinary)for(const part of expenseCategoryParts(row)){
+    actuals.set(part.category,(actuals.get(part.category)||0)+part.total);
+  }
+  const budget=month===currentMonth?master?.budgets:data?._masterSnapshot?.budgets;
+  const known=budget!=null&&typeof budget==="object"&&!Array.isArray(budget)
+    &&Object.entries(budget).every(([k,v])=>categoryIds.has(k)&&k!=="unclassified"&&Number.isSafeInteger(v)&&v>=0);
+  const status=known?"ready":budget==null?"missing-budget":"invalid-budget";
+  const ids=new Set([...actuals.keys(),...(known?Object.keys(budget).filter(k=>budget[k]>0):[])]);
+  const categories=[...ids].map(category=>{
+    const actual=actuals.get(category)||0;
+    const limit=known&&Object.hasOwn(budget,category)&&budget[category]>0?budget[category]:null;
+    return {category,actual,budget:limit,remaining:limit===null?null:limit-actual,rate:limit===null?null:actual/limit};
+  }).sort((a,b)=>Math.max(0,-(b.remaining??0))-Math.max(0,-(a.remaining??0))||b.actual-a.actual||a.category.localeCompare(b.category));
+  const limited=categories.filter(r=>r.budget!==null),totalBudget=known?limited.reduce((n,r)=>n+r.budget,0):null,
+    budgetedActual=known?limited.reduce((n,r)=>n+r.actual,0):null;
+  return {status,current:month===currentMonth,ordinary:reportSum(ordinary),special:reportSum(rows.filter(r=>r.special)),
+    totalBudget,budgetedActual,remaining:totalBudget>0?totalBudget-budgetedActual:null,
+    unbudgetedActual:known?categories.filter(r=>r.budget===null).reduce((n,r)=>n+r.actual,0):null,
+    exceeded:limited.filter(r=>r.remaining<0).length,categories};
+}
+
 /** Annual recorded variable expenses and savings settings. Historic savings are
  * only known when a monthly snapshot exists; live settings are not historical facts.
  */
