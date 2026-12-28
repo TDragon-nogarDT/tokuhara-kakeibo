@@ -31,3 +31,25 @@ export async function readHouseholdRecord(key,{tkRequireReadSession,getDb,tokLoc
  const local=readCache(localKey);
  return local!==null?{value:local,offline:true}:null;
 }
+
+// Never build financial snapshots from a missing or malformed settings record.
+export function parseHouseholdMaster(record){
+ if(!record||typeof record.value!=="string")throw Error("保存済みのマスター設定を取得できません");
+ const master=JSON.parse(record.value);
+ if(!master||typeof master!=="object"||Array.isArray(master)||
+ !["fixedExpenses","subscriptions","savings"].every(key=>Array.isArray(master[key]))||
+ typeof master.advanceTransfer!=="number"||!Number.isFinite(master.advanceTransfer))
+  throw Error("マスター設定の形式が不正です");
+ return master;
+}
+
+// Run bounded waves; cancellation prevents starting any further waves.
+export async function readInBatches(items,limit,read,isActive=()=>true){
+ if(!Number.isInteger(limit)||limit<1||limit>4)throw Error("Invalid read concurrency");
+ const results=[];
+ for(let offset=0;offset<items.length;offset+=limit){
+  if(!isActive())return null;
+  results.push(...await Promise.all(items.slice(offset,offset+limit).map(read)));
+ }
+ return isActive()?results:null;
+}

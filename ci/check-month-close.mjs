@@ -17,7 +17,7 @@ function setup(raw='[]'){
  const R={fixedExpenses:[],subscriptions:[],savings:[],advanceTransfer:1000},y={tocchan:{income:100,expenses:[]},sae:{income:0,expenses:[]}},ja='tokuhara-master-v2',x=(m,p)=>'personal_'+m+'_'+p;
  const baselines=new Map([[ja,JSON.stringify(R)],[x(month,'tocchan'),JSON.stringify(y.tocchan)],[x(month,'sae'),JSON.stringify(y.sae)]]);
  const captures=[];
- const deps={mayLeavePayrollDraft,Yh:key,ja,x,R,y,tkRestoreDeepEqual,tkCloudBaselines:baselines,tkWriteBaselineKey:k=>k,writeVerifiedCache:()=>{},tokLocalCacheKey:k=>k,v:()=>{},O:()=>{},pr:m=>'tokuhara-month-'+m+'-v2',Xo:m=>m,eN:()=>month,recurringForMonth,tkAssetActive:(a,m)=>(!a.startMonth||a.startMonth<=m)&&(!a.endMonth||m<a.endMonth),
+ const deps={tkAssertMaster:()=>{},mayLeavePayrollDraft,Yh:key,ja,x,R,y,tkRestoreDeepEqual,tkCloudBaselines:baselines,tkWriteBaselineKey:k=>k,writeVerifiedCache:()=>{},tokLocalCacheKey:k=>k,v:()=>{},O:()=>{},pr:m=>'tokuhara-month-'+m+'-v2',Xo:m=>m,eN:()=>month,recurringForMonth,tkAssetActive:(a,m)=>(!a.startMonth||a.startMonth<=m)&&(!a.endMonth||m<a.endMonth),
   async tkCloudGetState(k){if(fail)throw Error('network error');return {raw:records.get(k)??null,sessionUid:active,epoch:7}},
   tkRequireReadSession(uid){if(uid!==undefined&&active!==uid)throw Error('auth changed');return active},
   C:month,t:{uid:'u'},ee:new Set(raw&&raw.startsWith('[')?JSON.parse(raw):[]),tkCloseKnown:true,s:true,tkCloseBusy:{current:false},tkMonthBusy:{current:false},tkPersonalBusy:{current:false},tkMonthLoaded:{current:{month,raw:null}},tkPersonalLoadedMonth:{current:month},tkSelectedMonth:{current:month},$:false,b:false,tkMonthPending:'',tkCloseSeq:{current:0},

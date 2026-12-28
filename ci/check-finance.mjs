@@ -78,7 +78,7 @@ assert.equal(JSON.stringify({records,rptMaster}),copy);
 assert(html.includes('buildSharedYearReport({year:propMonth.slice(0,4),currentMonth:eN(),records,master:propMaster})'));
 assert(html.includes('data:records[propMonth],previousData:records[prevKey]'));
 assert(html.includes('allMonthsData:tkReportRecords,reportLoading:J'));
-assert(html.includes('if(re&&Array.isArray(re.variableExpenses))records[ne]=re'));
+assert(html.includes('if(!re||!Array.isArray(re.variableExpenses))throw Error("invalid joint");records[ne]=re'));
 console.log('PASS: local reports: equal-day comparisons, leap month, missing vs zero, income/special/discount, forecast, annual snapshot savings and future exclusion');
 // Render the actual bundled view's read-only card into JSX nodes; no Firebase.
 const cardStart=html.indexOf('function TkSpendingInsight('),cardEnd=html.indexOf('function Ode(',cardStart);
