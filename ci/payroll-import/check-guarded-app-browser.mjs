@@ -16,7 +16,7 @@ try{
  const replace=(a,b)=>{assert.equal(script.split(a).length,2,'Review guarded browser anchor: '+a.slice(0,100));script=script.replace(a,()=>b);};
  const manualOnly=fs.readFileSync(path.join(candidate,'index.html'),'utf8').includes('createMonthlyIncomeEditor(A,u,null)');
  const version=fs.readFileSync(path.join(candidate,'index.html'),'utf8').match(/window\.APP_VERSION="([^"]+)"/)?.[1];
- assert(/^v\d{4}\.\d{2}\.\d{2}\.(?:PAYROLL-PDF-RC\d+|CATEGORY-AI-RC16|ANNUAL-ANALYSIS-RC17|ANNUAL-COMPARE-RC18|BUDGET-ANALYSIS-RC19|HOUSEHOLD-INSIGHTS-RC20|REPORT-NAV-RC21|MONTH-CLOSE-SNAPSHOT-RC22|READ-SAFETY-PERF-RC23|PROGRESSIVE-DASHBOARD-RC24)$/.test(version||''));
+ assert(/^v\d{4}\.\d{2}\.\d{2}\.(?:PAYROLL-PDF-RC\d+|CATEGORY-AI-RC16|ANNUAL-ANALYSIS-RC17|ANNUAL-COMPARE-RC18|BUDGET-ANALYSIS-RC19|HOUSEHOLD-INSIGHTS-RC20|REPORT-NAV-RC21|MONTH-CLOSE-SNAPSHOT-RC22|READ-SAFETY-PERF-RC23|PROGRESSIVE-DASHBOARD-RC24|BACKUP-HEALTH-RC25)$/.test(version||''));
  if(stagePublic){
   // Test the exact public staging build, not just a staging-labelled source. All
   // transformation-free assets must be byte-for-byte identical to reviewed source.
@@ -158,6 +158,6 @@ try{
    assert.deepEqual(rejected,[],'unexpected synthetic HTTP operation');`);
  fs.writeFileSync(path.join(temp,'ci/guarded-test.mjs'),script);
  execFileSync(process.execPath,[path.join(temp,'ci/guarded-test.mjs'),temp,driver,chrome],{stdio:'inherit'});
- if(version.endsWith('HOUSEHOLD-INSIGHTS-RC20')||version.endsWith('REPORT-NAV-RC21')||version.endsWith('MONTH-CLOSE-SNAPSHOT-RC22')||version.endsWith('READ-SAFETY-PERF-RC23')||version.endsWith('PROGRESSIVE-DASHBOARD-RC24'))execFileSync(process.execPath,[path.join(temp,'ci/guarded-test.mjs'),temp,driver,chrome,'--insights-only'],{stdio:'inherit'});
+ if(version.endsWith('HOUSEHOLD-INSIGHTS-RC20')||version.endsWith('REPORT-NAV-RC21')||version.endsWith('MONTH-CLOSE-SNAPSHOT-RC22')||version.endsWith('READ-SAFETY-PERF-RC23')||version.endsWith('PROGRESSIVE-DASHBOARD-RC24')||version.endsWith('BACKUP-HEALTH-RC25'))execFileSync(process.execPath,[path.join(temp,'ci/guarded-test.mjs'),temp,driver,chrome,'--insights-only'],{stdio:'inherit'});
  execFileSync(process.execPath,[path.join(temp,'ci/guarded-test.mjs'),temp,driver,chrome,'--year-boundary-only'],{stdio:'inherit'});
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
