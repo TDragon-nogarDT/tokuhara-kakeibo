@@ -16,16 +16,22 @@ export async function readCloudState(key,{tkRequireReadSession,isOffline,getAuth
 
 export async function readHouseholdRecord(key,{tkRequireReadSession,getDb,tokLocalCacheKey,readSnapshot,tkSetWriteBaseline,writeCache,readCache,isOffline}){
  const sessionUid=tkRequireReadSession();
- const db=getDb(),localKey=tokLocalCacheKey(key);
+ const db=getDb(),localKey=tokLocalCacheKey(key),startedOffline=isOffline();
  if(db){try{
    const snapshot=await readSnapshot(db,key);
    tkRequireReadSession(sessionUid);
    const value=snapshot.exists()?snapshot.val():null;
    if(value!==null&&typeof value!=="string")throw Error("クラウド形式が不正です");
-   tkSetWriteBaseline(key,value);
-   if(value!==null){writeCache(localKey,key,value);return {value};}
-   if(!isOffline())return null;
-  }catch(error){tkRequireReadSession(sessionUid);if(!isOffline())throw error;}
+   // An SDK snapshot may come from its internal cache while disconnected.
+   // A reconnect during that read cannot promote it to a verified write baseline.
+   if(startedOffline||isOffline()){
+    if(value!==null)return {value,offline:true};
+   }else{
+    tkSetWriteBaseline(key,value);
+    if(value!==null){writeCache(localKey,key,value);return {value};}
+    return null;
+   }
+  }catch(error){tkRequireReadSession(sessionUid);if(!startedOffline&&!isOffline())throw error;}
  }
  tkRequireReadSession(sessionUid);
  const local=readCache(localKey);

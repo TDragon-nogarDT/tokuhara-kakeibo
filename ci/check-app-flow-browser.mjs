@@ -191,11 +191,14 @@ try{
   }
   const context=await browser.newContext({viewport:{width,height:850},locale:'ja-JP',timezoneId:'Asia/Tokyo',serviceWorkers:'block',reducedMotion:'reduce'});
   const errors=[],blocked=[];
-  await context.route('**/*',route=>{
+  let historyReleased=!!mode,releaseHistory;const historyGate=new Promise(resolve=>{releaseHistory=()=>{historyReleased=true;resolve();}});
+  if(historyReleased)releaseHistory();
+  await context.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());
    const asset=url.origin===origin&&req.method()==='GET'&&!url.search&&(url.pathname==='/'||url.pathname==='/harness.mjs'||modules.has(url.pathname));
    const synthetic=url.origin===origin&&(url.pathname.startsWith(dbPrefix)||url.pathname===dbPrefix.slice(0,-1)+'.json')&&url.search==='?auth=synthetic-only'&&['GET','PUT'].includes(req.method());
    const addon=url.origin===origin&&req.method()==='GET'&&url.pathname==='/nextphase.html'&&url.search==='?embedded=1';
+   if(!historyReleased&&synthetic&&req.method()==="GET"&&url.pathname===dbPrefix+priorKey+".json")await historyGate;
    if(asset||synthetic||addon)return route.continue();
    if(url.origin!==origin)blocked.push(url.origin);
    return route.abort('blockedbyclient');
@@ -204,6 +207,18 @@ try{
    const page=await context.newPage();page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));
    await page.clock.setFixedTime(new Date(mode==='--year-boundary-only'?'2027-01-05T03:00:00Z':'2026-12-19T03:00:00Z'));
    await page.goto(origin);
+   if(!mode){
+    await visible(page,'過去月の推移・累計を読み込み中…',true);
+    await visible(page,'家族全体の収支');await visible(page,'¥230,000',true);await visible(page,'¥15,300',true);await visible(page,'¥214,700',true);
+    assert.equal(await page.getByText('共同変動費の推移（記録済み月）',{exact:true}).count(),0,'history chart must wait for the held read');
+    assert(!reads.includes('tokuhara-init-v2'),'empty legacy initialization must not be read');
+    assert.equal(writes.length,0);
+    releaseHistory();
+    await visible(page,'共同変動費の推移（記録済み月）',true);
+    await page.getByText('過去月の推移・累計を読み込み中…',{exact:true}).waitFor({state:'hidden'});
+    await visible(page,'¥214,700',true);
+    console.log('PASS: selected-month values before delayed history, no partial history, same values after completion '+width);
+   }
    if(mode==='--year-boundary-only'){
     const before=new Map(records),jan='2027-01',dec='2026-12';
     await monthSelect(page).waitFor();assert.equal(await monthSelect(page).inputValue(),jan);
@@ -513,7 +528,7 @@ try{
    assert.deepEqual(rejected,[],'unexpected synthetic HTTP operation');
    assert.deepEqual(errors,[],'whole app browser errors');assert.deepEqual(blocked,[],'unexpected external requests');
    console.log('PASS: month isolation, reload persistence and network boundaries '+width);
-  }finally{await context.close();}
+  }finally{releaseHistory();await context.close();}
  }
  console.log(mode==='--year-boundary-only'?'PASS: year-boundary acceptance on mobile and desktop, synthetic data only':mode==='--insights-only'?'PASS: RC21 report navigation and insights on mobile and desktop, synthetic data only':mode==='--budget-only'?'PASS: budget acceptance on mobile and desktop, synthetic data only':mode==='--yoy-only'?'PASS: year-over-year acceptance on mobile and desktop, synthetic data only':mode==='--annual-only'?'PASS: annual report acceptance on mobile and desktop, synthetic data only':'PASS: whole app acceptance on mobile and desktop, synthetic data only');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
