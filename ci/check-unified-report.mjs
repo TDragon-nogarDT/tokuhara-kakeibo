@@ -8,6 +8,8 @@ const {recurringForMonth}=await import(pathToFileURL(path.resolve(root,'personal
 const amounts=(a,b,month='2026-12')=>buildJointTransferAmounts({tocchanBalance:a,saeBalance:b},month);
 assert.deepEqual(amounts(50366.5,50366.5),{tocchan:50367,sae:50366,total:100733});
 assert.deepEqual(amounts(50366.5,50366.5,'2026-11'),{tocchan:50366,sae:50367,total:100733});
+assert.deepEqual(amounts(50366.5,50366.5,'2027-01'),{tocchan:50366,sae:50367,total:100733});
+assert.deepEqual(amounts(50366.5,50366.5,'2027-02'),{tocchan:50367,sae:50366,total:100733});
 assert.deepEqual(amounts(-50366.5,-50366.5),{tocchan:-50366,sae:-50367,total:-100733});
 assert.deepEqual(amounts(-.5,.5),{tocchan:0,sae:0,total:0});
 assert.deepEqual(amounts(-.5,.5,'2026-11'),{tocchan:-1,sae:1,total:0});

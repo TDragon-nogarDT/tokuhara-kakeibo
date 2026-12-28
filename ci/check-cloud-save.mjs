@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 const root=process.argv[2]||'.';
 const {saveCloudRecord}=await import(pathToFileURL(path.resolve(root,'cloud-save.mjs')).href);
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
-assert.equal(html.split('import { saveCloudRecord } from "./cloud-save.mjs";').length,2);
+assert.equal(html.split('import { saveCloudRecord, saveCurrentMonthClose } from "./cloud-save.mjs";').length,2);
 assert(html.includes('function tkCloudCasSave(key,value,options){return saveCloudRecord(key,value,options,'));
 function setup({hasBaseline=true,baseline='old',raw='old',app='synthetic-app',stateUid='A',identity='A:key',status=200,network=false,readFail=false,readbackFail=false,readback='new',switchAt=null,epoch=7}={}){
  let uid='A',reads=0;const trace=[],requests=[],writes=[],baselines=new Map(hasBaseline?[[identity,baseline]]:[]);
@@ -50,9 +50,11 @@ for(const [opts,message,reads,puts] of [
  assert.equal(t.reads(),reads);assert.equal(t.requests.length,puts);
  assert.deepEqual([...t.baselines],before);assert.equal(t.writes.length,0);
 }
+const stale=setup();await assert.rejects(()=>stale.run({expectedEpoch:6}),/月締め確認後/);assert.equal(stale.requests.length,0);
+const fresh=setup();await fresh.run({expectedEpoch:7});assert.equal(fresh.requests.length,1);
 const uninitialized=setup({epoch:null});await assert.rejects(()=>uninitialized.run());assert.equal(uninitialized.requests.length,0);assert.equal(uninitialized.writes.length,0);
 const bad=setup();await assert.rejects(()=>bad.run(undefined,123),/型が不正/);assert.equal(bad.reads(),0);
-const a=html.indexOf('async function fr(key,value){'),b=html.indexOf('function Ka()',a);assert(a>=0&&b>a);
+const a=html.indexOf('async function fr(key,value,{expectedEpoch}={}){'),b=html.indexOf('function Ka()',a);assert(a>=0&&b>a);
 const seen=[],warnings=[];let failure=false;
 const ctx=vm.createContext({tkCloudCasSave:async(key,value,options)=>{seen.push([key,options.allowUnloaded]);if(failure)throw Error('synthetic failure');return {key,value}},console:{error(){}},Yr:(...args)=>warnings.push(args)});
 vm.runInContext(html.slice(a,b),ctx);

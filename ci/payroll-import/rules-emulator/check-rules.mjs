@@ -374,3 +374,41 @@ await denied('production revoked member write rejected',write(data,{[k]:3,[month
 await ok('remaining member retains read',read(hh));
 await ok('remaining member retains guarded write',write(data,{[k]:3,[month]:'final'},user.idToken,'PATCH'));
 console.log('PASS '+checks+' total emulator checks including production membership policy (synthetic only).');
+
+// RC22: real shipped sparse current-month close, using only the demo emulator.
+// Verify the guard atomically rejects both the snapshots and lock on a race.
+{
+ const {readCloudState}=await import('../../../cloud-read.mjs');
+ const {saveCurrentMonthClose}=await import('../../../cloud-save.mjs');
+ const {syntheticAcceptance}=await import('../../synthetic-acceptance.mjs');
+ const f=syntheticAcceptance(),m=f.month,masterKey='tokuhara-master-v2',jointKey='tokuhara-month-'+m+'-v2',aKey='personal_'+m+'_tocchan',bKey='personal_'+m+'_sae',lockKey='tokuhara-locked-v1';
+ const fixture={...f.data,[k]:10,[other]:'unchanged'};
+ await ok('RC22 seed disposable production-shaped fixture',admin(data,fixture));
+ const expected=Object.fromEntries([masterKey,jointKey,aKey,bKey,lockKey].map(key=>[key,fixture[key]]));
+ const uid=user.localId,requireSession=expectedUid=>{if(expectedUid!==undefined)assert.equal(expectedUid,uid);return uid};
+ const state=key=>readCloudState(key,{
+  tkRequireReadSession:requireSession,isOffline:()=>false,getAuthTok:async()=>user.idToken,getAppCheckTok:async()=>'emulator-only',
+  tkCloudPathUrl:(key,token)=>db+'/'+data+'/'+key+'.json?ns='+project+'-default-rtdb&auth='+encodeURIComponent(token),
+  request:(url,options)=>fetch(url,{...options,signal:AbortSignal.timeout(20000)})
+ });
+ const args={month:m,expected,uid,checkContext:()=>{},currentMonth:()=>m};
+ const deps={tkRequireReadSession:requireSession,tkCloudGetState:state,request:async(url,options)=>{
+  assert.equal(new URL(url).pathname,'/'+data+'.json');assert.equal(options.method,'PATCH');
+  await ok('RC22 concurrent unrelated update before atomic close',write(data,{[k]:11,[other]:'concurrent'},user.idToken,'PATCH'));
+  return fetch(url,{...options,signal:AbortSignal.timeout(20000)});
+ }};
+ await assert.rejects(saveCurrentMonthClose(args,deps),/HTTP 403|HTTP 401/);
+ let actual=(await read(data)).value;
+ for(const key of [masterKey,jointKey,aKey,bKey,lockKey])assert.equal(actual[key],fixture[key],key+' must remain unchanged on race');
+ assert.equal(actual[other],'concurrent');assert.equal(actual[k],11);
+ console.log('PASS RC22 stale epoch rejects all month-close changes together');checks++;
+ const changes=await saveCurrentMonthClose(args,{...deps,request:(url,options)=>fetch(url,{...options,signal:AbortSignal.timeout(20000)})});
+ actual=(await read(data)).value;
+ assert.equal(actual[k],12);
+ for(const [key,value] of Object.entries(fixture))if(![k,other].includes(key))assert.equal(actual[key],changes[key]??value,key+' only planned changes allowed');
+ assert.equal(actual[other],'concurrent');assert.equal(JSON.parse(actual[jointKey])._masterSnapshot.fixedExpenses[0].total,10000);
+ assert.equal(JSON.parse(actual[aKey])._recurringSnapshot[0].total,1000);
+ assert.deepEqual(JSON.parse(actual[bKey])._recurringSnapshot,[]);
+ assert.deepEqual(JSON.parse(actual[lockKey]),[m]);
+ console.log('PASS RC22 actual Firebase rules atomically commit snapshots and lock; unrelated data unchanged');checks++;
+}
