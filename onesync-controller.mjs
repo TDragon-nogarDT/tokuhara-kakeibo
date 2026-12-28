@@ -74,13 +74,15 @@ export function createOneSyncController({getScope,assertSession,isActive,getSnap
     return summarizeBackupHistory(today,rows);
    });
   },
-  // Explicit read-only check of the ONE exact file corresponding to the latest verified journal.
+  // Read-only check of the ONE exact file corresponding to the latest verified journal.
   // No directory enumeration, file creation, decryption, key export or cloud access.
-  async verifyLatest(){
+  async verifyLatest({automatic=false,expectedSlot=null}={}){
    return useStore(async s=>{
     const setup=await s.getSetup(),slot=await s.getLastVerified();guard();
     if(!setup||!slot)return {slot:null,status:'no-record',cloudSync:'unverified'};
     const result=status=>({slot,status,cloudSync:'unverified'});
+    // The periodic check is narrower than a user's explicit manual inspection.
+    if(automatic&&(!enabledOf(setup)||modeOf(setup)!=='folder'||slot!==expectedSlot))return result('not-ready');
     const job=await s.getJob(slot);guard();
     const id=job?.ticket?.id,expected=job?.ticket?.sha256;
     if(job?.status!=='local-verified'||typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)||typeof expected!=='string'||!/^[0-9a-f]{64}$/.test(expected))return result('unavailable');
@@ -89,6 +91,7 @@ export function createOneSyncController({getScope,assertSession,isActive,getSnap
      localFolderDestination(handle);
      const permission=await handle.queryPermission({mode:'readwrite'});guard();
      if(permission!=='granted')return result('permission-required');
+     if(automatic){const current=await s.getSetup();guard();if(!enabledOf(current)||modeOf(current)!=='folder'||await s.getLastVerified()!==slot)return result('not-ready');guard();}
      const entry=await handle.getFileHandle('tk-kakeibo-'+id+'.tkb',{create:false});guard();
      const file=await entry.getFile();guard();
      if(!Number.isSafeInteger(file.size)||file.size<=0||file.size>ONESYNC_FREE_MAX_BYTES)return result('mismatch');
