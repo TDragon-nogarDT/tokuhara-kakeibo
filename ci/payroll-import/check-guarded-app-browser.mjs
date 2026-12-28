@@ -16,7 +16,7 @@ try{
  const replace=(a,b)=>{assert.equal(script.split(a).length,2,'Review guarded browser anchor: '+a.slice(0,100));script=script.replace(a,()=>b);};
  const manualOnly=fs.readFileSync(path.join(candidate,'index.html'),'utf8').includes('createMonthlyIncomeEditor(A,u,null)');
  const version=fs.readFileSync(path.join(candidate,'index.html'),'utf8').match(/window\.APP_VERSION="([^"]+)"/)?.[1];
- assert(/^v\d{4}\.\d{2}\.\d{2}\.(?:PAYROLL-PDF-RC\d+|CATEGORY-AI-RC16|ANNUAL-ANALYSIS-RC17|ANNUAL-COMPARE-RC18|BUDGET-ANALYSIS-RC19|HOUSEHOLD-INSIGHTS-RC20|REPORT-NAV-RC21)$/.test(version||''));
+ assert(/^v\d{4}\.\d{2}\.\d{2}\.(?:PAYROLL-PDF-RC\d+|CATEGORY-AI-RC16|ANNUAL-ANALYSIS-RC17|ANNUAL-COMPARE-RC18|BUDGET-ANALYSIS-RC19|HOUSEHOLD-INSIGHTS-RC20|REPORT-NAV-RC21|MONTH-CLOSE-SNAPSHOT-RC22)$/.test(version||''));
  if(stagePublic){
   // Test the exact public staging build, not just a staging-labelled source. All
   // transformation-free assets must be byte-for-byte identical to reviewed source.
@@ -59,7 +59,7 @@ try{
     const changes=[...new Set([...records.keys(),...target.keys()])].filter(k=>records.get(k)!==target.get(k)&&k!==epochKey);
     const expected=changes.filter(isHistory).sort();assert.deepEqual(Object.keys(added).sort(),expected);
     for(const k of expected){assert(!Object.hasOwn(anchors,k));assert.deepEqual(added[k],{generation:delta[epochKey],digest:digest(target.get(k))});}
-    for(const k of changes)assert(k===monthKey||k==='tokuhara-last-update-v1'||k==='tokuhara-locked-v1'||k==='personal_2026-12_tocchan'||k==='personal_2026-12_sae'||isHistory(k),k+' unexpected write');
+    for(const k of changes)assert(k===monthKey||k==='tokuhara-last-update-v1'||k==='tokuhara-locked-v1'||k==='personal_'+(mode==='--year-boundary-only'?'2027-01':fixture.month)+'_tocchan'||k==='personal_'+(mode==='--year-boundary-only'?'2027-01':fixture.month)+'_sae'||isHistory(k),k+' unexpected write');
     records=target;Object.assign(anchors,added);revisions.set('root',(revisions.get('root')||0)+1);
     for(const k of changes){revisions.set(k,(revisions.get(k)||0)+1);writes.push(k);}
     return reply(200,body,{'Content-Type':'application/json',ETag:etag('root')});
@@ -69,7 +69,6 @@ try{
  const key=url.pathname.startsWith(dbPrefix)`);
  replace("(url.pathname.startsWith(dbPrefix)||url.pathname===dbPrefix.slice(0,-1)+'.json')","(url.pathname.startsWith(home)||url.pathname===home.slice(0,-1)+'.json')");
  replace("['GET','PUT'].includes(req.method())","['GET','PUT','PATCH'].includes(req.method())");
- replace("if(key!=='tokuhara-locked-v1')assert.equal(records.get(key),value,key+' unchanged');","if(key!=='tokuhara-locked-v1'&&key!==epochKey)assert.equal(records.get(key),value,key+' unchanged');");
  replace("assert(await dialog.getByRole('button',{name:'追加する（1件）',exact:true}).isEnabled());",`const save=dialog.getByRole('button',{name:'追加する（1件）',exact:true});
  assert(await save.isEnabled());
  await assertExpenseFooter(dialog,save);`);
@@ -159,6 +158,6 @@ try{
    assert.deepEqual(rejected,[],'unexpected synthetic HTTP operation');`);
  fs.writeFileSync(path.join(temp,'ci/guarded-test.mjs'),script);
  execFileSync(process.execPath,[path.join(temp,'ci/guarded-test.mjs'),temp,driver,chrome],{stdio:'inherit'});
- if(version.endsWith('HOUSEHOLD-INSIGHTS-RC20')||version.endsWith('REPORT-NAV-RC21'))execFileSync(process.execPath,[path.join(temp,'ci/guarded-test.mjs'),temp,driver,chrome,'--insights-only'],{stdio:'inherit'});
+ if(version.endsWith('HOUSEHOLD-INSIGHTS-RC20')||version.endsWith('REPORT-NAV-RC21')||version.endsWith('MONTH-CLOSE-SNAPSHOT-RC22'))execFileSync(process.execPath,[path.join(temp,'ci/guarded-test.mjs'),temp,driver,chrome,'--insights-only'],{stdio:'inherit'});
  execFileSync(process.execPath,[path.join(temp,'ci/guarded-test.mjs'),temp,driver,chrome,'--year-boundary-only'],{stdio:'inherit'});
 }finally{fs.rmSync(temp,{recursive:true,force:true});}

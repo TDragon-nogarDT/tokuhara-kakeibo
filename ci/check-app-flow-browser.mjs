@@ -163,7 +163,7 @@ try{
     records.set('personal_'+m+'_sae',JSON.stringify({...fixture.personalB,_recurringSnapshot:[]}));
    };
    for(let i=1;i<=12;i++)seed('2026-'+String(i).padStart(2,'0'),oldMaster,120000,10000,[oldRecurring]);
-   seed('2027-01',newMaster,130000,0,[newRecurring]);
+   seed('2027-01',oldMaster,130000,0,[oldRecurring]); // Deliberately stale snapshots while current-month live master is new.
    records.set('tokuhara-master-v2',JSON.stringify(newMaster));
    records.set('tokuhara-locked-v1',JSON.stringify(['2026-12']));
    records.set('tokuhara-asset-2027-01-v1',JSON.stringify({month:'2027-01',balances:{'test-deposit':70000,'test-loan':17000}}));
@@ -248,14 +248,36 @@ try{
     for(const [k,v] of before)if(![monthKey,'tokuhara-last-update-v1','_write_epoch_v1'].includes(k))assert.equal(records.get(k),v,k+' unchanged');
     await page.reload();await monthSelect(page).waitFor();assert.equal(await monthSelect(page).inputValue(),jan);
     await query(page,'¥3,901');
+    // Explicitly close January with stale saved snapshots; the live master
+    // remains unchanged and the closing snapshot must equal the current display.
+    const beforeClose=new Map(records),aKey='personal_'+jan+'_tocchan',bKey='personal_'+jan+'_sae',lk='tokuhara-locked-v1';
+    const previousJoint=JSON.parse(beforeClose.get(monthKey)),previousPersonal=JSON.parse(beforeClose.get(aKey));
+    assert.equal(previousJoint._masterSnapshot.fixedExpenses[0].total,10000);
+    assert.equal(previousPersonal._recurringSnapshot[0].total,1000);
+    await page.locator('.tk-month-close-control').getByRole('button',{name:'この月を締める',exact:true}).click();
+    await click(page,'月全体を締める');
+    await page.locator('.tk-month-close-control').getByRole('button',{name:'締めを解除',exact:true}).waitFor();
+    const closedJoint=JSON.parse(records.get(monthKey)),closedPersonal=JSON.parse(records.get(aKey));
+    assert.equal(closedJoint._masterSnapshot.fixedExpenses[0].total,12000);
+    assert.equal(closedPersonal._recurringSnapshot[0].total,2000);
+    assert.deepEqual(closedJoint.variableExpenses,previousJoint.variableExpenses);
+    assert.deepEqual(closedJoint.fixedOverrides,previousJoint.fixedOverrides);
+    assert.deepEqual(closedPersonal,{...previousPersonal,_recurringSnapshot:closedPersonal._recurringSnapshot});
+    assert.deepEqual(JSON.parse(records.get(lk)),[dec,jan]);
+    for(const [k,v] of beforeClose)if(![monthKey,aKey,lk,'_write_epoch_v1'].includes(k))assert.equal(records.get(k),v,k+' unchanged on close');
+    assert.equal(records.get(bKey),beforeClose.get(bKey));
+    const afterClose=new Map(records),writeCount=writes.length;
     // Advance into February and verify January is now an eligible same-month pair.
     await page.clock.setFixedTime(new Date('2027-02-01T03:00:00Z'));
     await page.reload();await monthSelect(page).waitFor();
     await monthSelect(page).selectOption(jan);
     await navigate(page,'レポート');await click(page,'年間');await visible(page,'2027年 家族全体の収支');
     await click(page,'前年比を表示');await visible(page,'比較対象 1 / 1 ヶ月',true);
-    assert.equal(writes.filter(k=>k===monthKey).length,1,'year rollover must not write records');
-    for(const [k,v] of before)if(![monthKey,'tokuhara-last-update-v1','_write_epoch_v1'].includes(k))assert.equal(records.get(k),v,k+' unchanged after reload');
+    await navigate(page,'共同費');await click(page,'🏠 固定費');await visible(page,'2027年固定費',true);
+    await page.locator('.tk-month-close-control').getByRole('button',{name:'締めを解除',exact:true}).waitFor();
+    await navigate(page,'個人費');await visible(page,'2027年開始定期費',true);
+    assert.equal(writes.length,writeCount,'year rollover must not write records');
+    assert.deepEqual(records,afterClose,'all records unchanged after rollover');
     assert.deepEqual(rejected,[]);assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
     console.log('PASS: year boundary, prior snapshots and close lock, January forecast, assets, same-month comparison, isolated January save '+width);
     continue;
@@ -446,14 +468,20 @@ try{
    await page.reload();await monthSelect(page).waitFor({state:'visible'});
    await navigate(page,'共同費');await visible(page,'総合試験新規',true);
    await query(page,'¥3,901');
-   // Close the actual selected month through the common control. Only registry writes permitted.
+   // Close the selected month. Only snapshot fields and registry may change.
    const closeControl=page.locator('.tk-month-close-control');
    const beforeClose=new Map(records);
    await closeControl.getByRole('button',{name:'この月を締める',exact:true}).click();
    await click(page,'月全体を締める');
    await closeControl.getByRole('button',{name:'締めを解除',exact:true}).waitFor();
    assert.deepEqual(JSON.parse(records.get('tokuhara-locked-v1')),[fixture.month]);
-   for(const [key,value] of beforeClose)if(key!=='tokuhara-locked-v1')assert.equal(records.get(key),value,key+' unchanged');
+   for(const [key,value] of beforeClose){
+    if(['tokuhara-locked-v1','_write_epoch_v1'].includes(key))continue;
+    if(key==='personal_'+fixture.month+'_tocchan'||key==='personal_'+fixture.month+'_sae'){
+     const actual=JSON.parse(records.get(key)),p=key.endsWith('tocchan')?'tocchan':'sae';
+     assert.deepEqual(actual,{...JSON.parse(value),_recurringSnapshot:fixture.master.personalRecurring[p]});
+    }else assert.equal(records.get(key),value,key+' unchanged');
+   }
    await navigate(page,'共同費');
    assert(await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).isDisabled());
    assert.equal(await page.getByRole('button',{name:'検証用共同費の操作',exact:true}).count(),0);

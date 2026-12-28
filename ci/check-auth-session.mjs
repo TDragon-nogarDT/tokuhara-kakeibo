@@ -16,7 +16,7 @@ function extract(a,b){
  return html.slice(start,end);
 }
 const helper=extract('const tkCloudBaselines=new Map();','function tkCloudPathUrl(key,token)');
-const read=extract('function Dt(key){','async function fr(key,value)');
+const read=extract('function Dt(key){','async function fr(key,value,{expectedEpoch}={})');
 function setup({offline=false,readFailure=false,defer=false}={}){
  let active={uid:'A'},resolve,cleared=0,reads=0;
  const storage=new Map([['fb2_A_key','cached-A'],['fb2_B_key','cached-B']]);
