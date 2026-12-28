@@ -53,7 +53,7 @@ for(const invalidate of [t=>t.changeUid('test-b'),t=>t.changeUid(null),t=>{t.seq
  t=setup();invalidate(t);t.emit(changes[0]);assert.equal(t.notices.length,0);
 }
 for(const options of [{signedIn:false},{loaded:false},{dbAvailable:false},{uid:null}])assert.equal(setup(options).subscribed(),false);
-assert(html.includes('const month=C,seq=++tkLoadSeq.current,uid=t?.uid;\n  W("");tkMasterProof.current=null;'));
+assert(html.includes('const month=C,seq=++tkLoadSeq.current,uid=t?.uid,startedOnline=navigator.onLine;\n  W("");tkMasterProof.current=null;'));
 assert(html.includes('if(current.raw!==baseline.raw)throw Error('));
 assert(html.includes('if(tkMonthLoaded.current!==baseline||baseline.month!==month)throw Error('));
 assert(html.includes('await saveVerifiedMonthCasState(current,encoded,{storage:localStorage,makeId:()=>crypto.randomUUID(),tkRequireReadSession,put:tkPutMonthCasState,read:tkGetMonthCasState});'));

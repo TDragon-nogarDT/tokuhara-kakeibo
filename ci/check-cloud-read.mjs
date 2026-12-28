@@ -33,16 +33,16 @@ for(const opts of [{offline:true},{token:null},{app:null},{switchAt:'id'},{switc
 for(const opts of [{etag:null},{status:403},{raw:{}},{raw:0},{raw:[]},{switchAt:'body'},{failBody:true}]){
  const t=rest(opts);await assert.rejects(t.run);assert.equal(t.trace.filter(x=>x==='request').length,1);assert.equal(t.wire.length,3);
 }
-function sdk({offline=false,db=true,exists=true,raw='cloud',failure=false,switchUser=false,cache='cached'}={}){
- const trace=[],baseline=new Map(),writes=[];let uid='A';
+function sdk({offline=false,db=true,exists=true,raw='cloud',failure=false,switchUser=false,cache='cached',reconnect=false,disconnect=false}={}){
+ const trace=[],baseline=new Map(),writes=[];let uid='A',connectedOffline=offline;
  const deps={
   tkRequireReadSession(expected){trace.push('guard');if(uid!=='A'||(expected!==undefined&&uid!==expected))throw Error('session changed');return uid},
   getDb:()=>db?{}:null,tokLocalCacheKey:key=>'fb2_A_'+key,
-  readSnapshot:async(_db,key)=>{trace.push('sdk');assert.equal(key,'key');if(switchUser)uid='B';if(failure)throw Error('network');return {exists:()=>exists,val:()=>raw}},
+  readSnapshot:async(_db,key)=>{trace.push('sdk');assert.equal(key,'key');if(switchUser)uid='B';if(reconnect)connectedOffline=false;if(disconnect)connectedOffline=true;if(failure)throw Error('network');return {exists:()=>exists,val:()=>raw}},
   tkSetWriteBaseline:(key,value)=>{trace.push('baseline');baseline.set(key,value)},
   writeCache:(...args)=>{trace.push('write');writes.push(args)},
   readCache:key=>{trace.push('cache');assert.equal(key,'fb2_A_key');return cache},
-  isOffline:()=>offline
+  isOffline:()=>connectedOffline
  };
  return {trace,baseline,writes,run:()=>readHouseholdRecord('key',deps)};
 }
@@ -53,7 +53,11 @@ for(const opts of [{failure:true},{raw:{}}]){
  const t=sdk(opts);await assert.rejects(t.run);assert(!t.trace.includes('cache'));assert.equal(t.baseline.size,0);assert.equal(t.writes.length,0);
  const off=sdk({...opts,offline:true});assert.deepEqual(await off.run(),{value:'cached',offline:true});assert.equal(off.baseline.size,0);assert.equal(off.writes.length,0);
 }
-const absent=sdk({offline:true,exists:false});assert.deepEqual(await absent.run(),{value:'cached',offline:true});assert.equal(absent.baseline.get('key'),null);
+const absent=sdk({offline:true,exists:false});assert.deepEqual(await absent.run(),{value:'cached',offline:true});assert.equal(absent.baseline.size,0);assert.equal(absent.writes.length,0);
+for(const opts of [{offline:true},{offline:true,reconnect:true},{disconnect:true}]){
+ const t=sdk(opts);assert.deepEqual(await t.run(),{value:'cloud',offline:true});assert.equal(t.baseline.size,0);assert.equal(t.writes.length,0);
+ const missing=sdk({...opts,exists:false});assert.deepEqual(await missing.run(),{value:'cached',offline:true});assert.equal(missing.baseline.size,0);assert.equal(missing.writes.length,0);
+}
 const noDb=sdk({db:false});assert.deepEqual(await noDb.run(),{value:'cached',offline:true});assert(!noDb.trace.includes('sdk'));
 assert.equal(await sdk({db:false,cache:null}).run(),null);
 for(const offline of [true,false]){
