@@ -28,26 +28,27 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-      # Pinned current production source is used only as a read-only baseline.
-      # Only reviewed RC19 read-only budget analysis changes are applied in a temporary checkout; never publish to production.
-      - name: Checkout pinned RC18 production source
+      # Pin the source that passed the PR regression gate; verify stage tree differs only by this workflow.
+      - name: Checkout pinned RC20 reviewed source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: c7692c496dc798cf83e53220477ac1adf904644a
+          ref: 2f4c7be42b9519c3222a01bb7f7112bb3a1a71f7
           path: reviewed-source
           persist-credentials: false
-      - name: Reconstruct and test reviewed RC19 source (no cloud credentials)
+      - name: Verify exact reviewed RC20 candidate (no cloud credentials)
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C reviewed-source rev-parse HEAD)" = 'c7692c496dc798cf83e53220477ac1adf904644a'
-          python3 budget-analysis-stage/apply.py reviewed-source
-          node reviewed-source/ci/prepare-release-shell.mjs reviewed-source v2026.12.28.BUDGET-ANALYSIS-RC19
+          test "$(git -C reviewed-source rev-parse HEAD)" = '2f4c7be42b9519c3222a01bb7f7112bb3a1a71f7'
+          git ls-tree -r HEAD | grep -vF $'\t.github/workflows/staging-deploy.yml' > "$RUNNER_TEMP/staging-tree.txt"
+          git -C reviewed-source ls-tree -r HEAD > "$RUNNER_TEMP/reviewed-tree.txt"
+          cmp "$RUNNER_TEMP/staging-tree.txt" "$RUNNER_TEMP/reviewed-tree.txt"
           node reviewed-source/ci/check-expense-save-guard.mjs reviewed-source
           node reviewed-source/ci/check-release-suite.mjs source reviewed-source
-          npm install --prefix "$RUNNER_TEMP/rc19-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
+          node reviewed-source/ci/check-staging-release.mjs
+          npm install --prefix "$RUNNER_TEMP/rc20-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
           CHROME="$(command -v google-chrome || command -v chromium)"
-          bash reviewed-source/ci/payroll-import/run-isolated-tests.sh "$RUNNER_TEMP/rc19-browser/node_modules/playwright-core/index.mjs" "$CHROME"
+          bash reviewed-source/ci/payroll-import/run-isolated-tests.sh "$RUNNER_TEMP/rc20-browser/node_modules/playwright-core/index.mjs" "$CHROME"
       - name: Recover verified public staging client configuration
         run: |
           set -euo pipefail
@@ -75,23 +76,27 @@ jobs:
           node "$candidate/ci/check-release-suite.mjs" staging "$RUNNER_TEMP/staging-build/public"
           node "$candidate/ci/check-expense-save-guard.mjs" "$RUNNER_TEMP/staging-build/public"
           CHROME="$(command -v google-chrome || command -v chromium)"
-          node "$candidate/ci/check-expense-layout-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc19-browser/node_modules/playwright-core/index.mjs" "$CHROME"
-          node "$candidate/ci/check-app-flow-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc19-browser/node_modules/playwright-core/index.mjs" "$CHROME" --annual-only
-          node "$candidate/ci/check-app-flow-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc19-browser/node_modules/playwright-core/index.mjs" "$CHROME" --yoy-only
-          node "$candidate/ci/check-app-flow-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc19-browser/node_modules/playwright-core/index.mjs" "$CHROME" --budget-only
-          node "$candidate/ci/payroll-import/check-guarded-app-browser.mjs" "$candidate" "$RUNNER_TEMP/rc19-browser/node_modules/playwright-core/index.mjs" "$CHROME" "$RUNNER_TEMP/staging-build/public"
+          node "$candidate/ci/check-expense-layout-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc20-browser/node_modules/playwright-core/index.mjs" "$CHROME"
+          node "$candidate/ci/check-app-flow-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc20-browser/node_modules/playwright-core/index.mjs" "$CHROME" --annual-only
+          node "$candidate/ci/check-app-flow-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc20-browser/node_modules/playwright-core/index.mjs" "$CHROME" --yoy-only
+          node "$candidate/ci/check-app-flow-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc20-browser/node_modules/playwright-core/index.mjs" "$CHROME" --budget-only
+          node "$candidate/ci/payroll-import/check-guarded-app-browser.mjs" "$candidate" "$RUNNER_TEMP/rc20-browser/node_modules/playwright-core/index.mjs" "$CHROME" "$RUNNER_TEMP/staging-build/public"
           node "$candidate/ci/staging-release-cli.mjs" manifest "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
+          # Reproduce the exact staged bytes independently before any authentication.
+          STAGING_CLIENT_CONFIG="$(cat "$RUNNER_TEMP/staging-client.json")" node "$candidate/ci/build-staging.mjs" "$candidate" "$RUNNER_TEMP/staging-rebuild"
+          node "$candidate/ci/staging-release-cli.mjs" check "$RUNNER_TEMP/staging-rebuild" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
           python3 - <<'PY'
-          import json, os, pathlib
-          expected_path = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'budget-analysis-stage' / 'expected-stage.json'
-          import hashlib
-          expected_bytes = expected_path.read_bytes()
-          assert hashlib.sha256(expected_bytes).hexdigest() == 'a8c0169fddd02f5bb84236cd3be15b0a4b4af4f1d3c9296f1529886512db2c42'
-          expected = json.loads(expected_bytes)
-          generated = json.loads((pathlib.Path(os.environ['RUNNER_TEMP']) / 'staging-manifest.json').read_text())
-          assert generated['origin'] == 'https://tokuhara-kakeibo-staging.web.app'
-          assert generated['files'] == expected, 'Build differs from the 24 reviewed RC19 public files; do not publish'
-          print('PASS: all 24 SHA-256 digests match the reviewed RC19 staging files')
+          import hashlib, json, os, pathlib
+          root = pathlib.Path(os.environ['RUNNER_TEMP'])
+          source = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'reviewed-source'
+          manifest = json.loads((root/'staging-manifest.json').read_text())
+          assert manifest['origin'] == 'https://tokuhara-kakeibo-staging.web.app'
+          assert len(manifest['files']) == 24
+          for name, digest in manifest['files'].items():
+              if name not in ('index.html','sw.js'):
+                  assert hashlib.sha256((source/name).read_bytes()).hexdigest() == digest, name
+          assert 'window.APP_VERSION="v2026.12.28.HOUSEHOLD-INSIGHTS-RC20-STAGING"' in (root/'staging-build'/'public'/'index.html').read_text()
+          print('PASS: 24 SHA-256 digests reproduced; 22 unchanged-by-build files match pinned reviewed source and staging version is RC20')
           PY
       - name: Install pinned Firebase CLI before authentication
         run: npm install --global --no-audit --no-fund firebase-tools@15.38.1
@@ -122,3 +127,4 @@ jobs:
           set -euo pipefail
           node "$GITHUB_WORKSPACE/reviewed-source/ci/staging-release-cli.mjs" verify "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
           node "$GITHUB_WORKSPACE/reviewed-source/ci/check-staging-http.mjs" "$RUNNER_TEMP/staging-manifest.json" "$RUNNER_TEMP/staging-verified-public" "$GITHUB_SHA"
+

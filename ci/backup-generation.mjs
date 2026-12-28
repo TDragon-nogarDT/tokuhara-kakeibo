@@ -17,9 +17,18 @@ export function nativeHousehold(bytes,{capturedAt,validate}){
  require(Buffer.isBuffer(bytes)&&bytes.length<=MAX_BYTES,'SIZE_LIMIT');
  let decoded=bytes;
  if(bytes[0]===31&&bytes[1]===139){try{decoded=gunzipSync(bytes,{maxOutputLength:MAX_BYTES})}catch{throw Error('INVALID_GZIP')}}
- const data=parse(decoded)?.households?.tokuhara_family_v1?.data;
+ const family=parse(decoded)?.households?.tokuhara_family_v1;
+ const data=family?.data;
+ const isHistoryKey=k=>/^tokuhara-payroll-(annual|detail)-ledger-/.test(k);
+ const epoch=data?._write_epoch_v1,index=family?.payroll_history_anchor_v1??{};
+ if(epoch!==undefined||Object.keys(data??{}).some(isHistoryKey)||family?.payroll_history_anchor_v1!==undefined){
+  require(Number.isSafeInteger(epoch)&&epoch>=0&&object(index),'INVALID_HISTORY_INDEX');
+  const keys=Object.keys(data).filter(isHistoryKey).sort();
+  require(JSON.stringify(keys)===JSON.stringify(Object.keys(index).sort()),'HISTORY_INDEX_MISMATCH');
+  for(const key of keys){const item=index[key];require(object(item)&&Object.keys(item).length===2&&Number.isSafeInteger(item.generation)&&item.generation>=1&&item.generation<=epoch&&typeof data[key]==='string'&&item.digest===hash(data[key]),'HISTORY_DIGEST_MISMATCH');}
+ }
  require(object(data),'HOUSEHOLD_MISSING');
- const {_diagnostic_ping_v1:ignored,...household}=data;
+ const {_diagnostic_ping_v1:ignored,_write_epoch_v1:ignoredEpoch,...household}=data;
  schema(household,validate);
  return {schemaVersion:1,_version:2,_date:capturedAt,...household};
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import {mayLeavePayrollDraft} from '../payroll-feature.mjs';
 import {recurringForMonth} from '../personal-recurring.mjs';
 const html=fs.readFileSync(path.join(process.argv[2]||'.','index.html'),'utf8');
 const extract=(a,b)=>{const i=html.indexOf(a),j=html.indexOf(b,i+1);assert(i>=0&&j>i);return html.slice(i,j)};
@@ -12,7 +13,7 @@ const month='2026-12',prior='2026-11',future='2027-01',key='tokuhara-locked-v1';
 function setup(raw='[]'){
  const records=new Map([[key,raw]]),writes=[],notices=[],messages=[];
  let fail=false,cancel=false,afterConfirm,active='u';
- const deps={Yh:key,pr:m=>'tokuhara-month-'+m+'-v2',Xo:m=>m,eN:()=>month,recurringForMonth,tkAssetActive:(a,m)=>(!a.startMonth||a.startMonth<=m)&&(!a.endMonth||m<a.endMonth),
+ const deps={mayLeavePayrollDraft,Yh:key,pr:m=>'tokuhara-month-'+m+'-v2',Xo:m=>m,eN:()=>month,recurringForMonth,tkAssetActive:(a,m)=>(!a.startMonth||a.startMonth<=m)&&(!a.endMonth||m<a.endMonth),
   async tkCloudGetState(k){if(fail)throw Error('network error');return {raw:records.get(k)??null,sessionUid:active}},
   tkRequireReadSession(uid){if(uid!==undefined&&active!==uid)throw Error('auth changed');return active},
   C:month,t:{uid:'u'},ee:new Set(raw&&raw.startsWith('[')?JSON.parse(raw):[]),tkCloseKnown:true,s:true,tkCloseBusy:{current:false},tkMonthBusy:{current:false},tkPersonalBusy:{current:false},tkMonthLoaded:{current:{month}},tkPersonalLoadedMonth:{current:month},tkSelectedMonth:{current:month},$:false,b:false,tkMonthPending:'',tkCloseSeq:{current:0},y:{tocchan:{income:100},sae:{income:0}},
@@ -33,6 +34,7 @@ await assert.rejects(t.run('tkAssertMonthOpen("2026-12")'),/締め済み/);
 await t.run('tkAssertMonthOpen("2026-11")');
 await t.toggle();assert.deepEqual(t.writes[1],[key,'[]']);
 t=setup('["2026-11"]');await t.toggle();assert.deepEqual(JSON.parse(t.writes[0][1]),[prior,month]);await t.toggle();assert.deepEqual(JSON.parse(t.writes[1][1]),[prior]);
+t=setup();t.ctx.mayLeavePayrollDraft=()=>false;await t.toggle();assert.equal(t.writes.length,0);assert.equal(t.messages.length,0);
 t=setup();t.cancel();await t.toggle();assert.equal(t.writes.length,0);
 t=setup();t.onConfirm(()=>t.records.set(key,'["2026-11"]'));await t.toggle();assert.equal(t.writes.length,0);assert.equal(t.ctx.tkCloseKnown,false);
 t=setup();t.onConfirm(()=>t.ctx.tkSelectedMonth.current=prior);await t.toggle();assert.equal(t.writes.length,0);

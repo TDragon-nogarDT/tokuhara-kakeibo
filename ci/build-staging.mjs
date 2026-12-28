@@ -27,9 +27,13 @@ let html=files['index.html'],sw=files['sw.js'];
 const oldVersion=html.match(/window\.APP_VERSION="([^"]+)"/)?.[1];
 assert(oldVersion&&/^v[0-9A-Za-z.-]+$/.test(oldVersion)&&!oldVersion.endsWith('-STAGING'),'Invalid source version');
 const version=oldVersion+'-STAGING';
+// Guarded production builds require an explicit isolated staging write boundary.
+const releaseGate='function tkPayrollReleaseAllowed(){return window.APP_VERSION==='+JSON.stringify(oldVersion)+'&&location.origin==="https://tdragon-nogardt.github.io"&&["/tokuhara-kakeibo/","/tokuhara-kakeibo/index.html"].includes(location.pathname)&&Yue.projectId==="tokuhara-kakeibo"&&Yue.databaseURL==="https://tokuhara-kakeibo-default-rtdb.firebaseio.com";}';
+const stageGate='function tkPayrollReleaseAllowed(){return window.APP_VERSION==='+JSON.stringify(version)+'&&["https://tokuhara-kakeibo-staging.web.app","https://tokuhara-kakeibo-staging.firebaseapp.com","http://127.0.0.1:8787","http://localhost:8787"].includes(location.origin);}';
 const oldScripts=scripts(html);
 assert(oldScripts.length===5,'Unexpected inline scripts; review staging isolation');
 for(const m of oldScripts)assert(html.includes("'sha256-"+hash(m[2])+"'"),'Original CSP hash mismatch');
+if(html.includes('function tkPayrollReleaseAllowed(')){html=unique(html,releaseGate,stageGate);}
 const configRe=/\{apiKey:"[^"]+",authDomain:"[^"]+",databaseURL:"[^"]+",projectId:"[^"]+",storageBucket:"[^"]+",messagingSenderId:"[^"]+",appId:"[^"]+",measurementId:"[^"]+"\}/g;
 const configs=[...html.matchAll(configRe)];
 assert(configs.length===2&&configs[0][0]===configs[1][0]&&configs[0][0].includes('projectId:"tokuhara-kakeibo"'),'Production config anchors changed');
@@ -56,7 +60,7 @@ const title=html.match(/<title>[^<]*<\/title>/)?.[0];
 html=unique(html,title,'<title>【検証環境】家計管理 '+version+'</title>');
 const manifest=html.match(/<link rel="manifest" href="data:application\/manifest\+json,[^"]*"[^>]*>/)?.[0];
 html=unique(html,manifest,'<link rel="manifest" href="data:application/manifest+json,'+encodeURIComponent(JSON.stringify({name:'家計管理 検証環境',short_name:'家計・検証',start_url:'/',scope:'/',display:'standalone',background_color:'#0A1929',theme_color:'#1565C0'}))+'" />');
-html=unique(html,'</head>','<style id="staging-ribbon-style">body::after{content:"検証環境 '+version+'｜本番データは使用しない";position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#a43a0b;color:white;text-align:center;font:600 13px/24px Arial,sans-serif;pointer-events:none}</style>\n</head>');
+html=unique(html,'</head>','<style id="staging-ribbon-style">:root{--tk-staging-ribbon-offset:72px}body::after{content:"検証環境 '+version+'｜本番データは使用しない";position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#a43a0b;color:white;text-align:center;font:600 13px/24px Arial,sans-serif;pointer-events:none}</style>\n</head>');
 html=replaceImportMap(html,files,version);
 const changed=scripts(html);
 assert(changed.length===oldScripts.length,'Script count changed');

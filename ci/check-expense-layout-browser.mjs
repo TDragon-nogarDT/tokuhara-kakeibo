@@ -15,15 +15,16 @@ const themes=extract('const jn=','let h=jn;');
 const css=extract('Jd=()=>',';function Zue(');
 const categories=extract('const hn=[',';let _tkIcMode=');
 const methods=extract('VO=["共同クレカ','],$d=');
-const component=extract('function Ede(','function tkAssetActive')+extract('function cN(','function Mde(');
+const component=extract('function Ede(','function tkAssetActive')+extract('function cN(','const TkMonthlyIncomeEditor=');
 const node=(tag,props)=>({tag,props});
 const fixture={
  name:'長い店名・用途のテスト',method:'とっくん',special:true,settled:true,date:'2026-12-19',receiptTotal:328,
  items:[{name:'長い名前の合成商品',rawAmt:'100',tax:'8',category:'food',total:108,tocchan:54,sae:54,sp:'half'},
  {name:'個別指定の合成商品',rawAmt:'200',tax:'10',category:'daily',total:220,tocchan:0,sae:220,sp:'custom'}]
 };
+const isStage=html.includes('const AI_PROXY_URL="https://staging-ai-disabled.invalid/forbidden"');
 const render=(theme,item,kind)=>{
- const context=vm.createContext({item,kind,u:{jsx:node,jsxs:node},A:{Fragment:'fragment',useState:v=>[typeof v==='function'?v():v,()=>{}],useRef:v=>({current:v})},
+ const context=vm.createContext({item,kind,AI_PROXY_URL:isStage?"https://staging-ai-disabled.invalid/forbidden":"https://synthetic.invalid",QM:{createPortal:tree=>tree},document:{body:{}},u:{jsx:node,jsxs:node},A:{Fragment:'fragment',useState:v=>[typeof v==='function'?v():v,()=>{}],useRef:v=>({current:v})},
  se:x=>'¥'+Number(x).toLocaleString('ja-JP'),tkReceiptDelta:receipt.receiptDelta,tkReceiptAdjustmentName:receipt.RECEIPT_ADJUSTMENT_NAME,
  tkAllocateAdjustment:split.allocateAdjustment,tkComputeShares:split.computeShares,tkPercentageFields:split.percentageFields});
  const result=vm.runInContext(themes+'let h='+theme+';const jt=()=>"#7655cb",'+css+';'+categories+';const '+methods+'];'+component+
@@ -34,6 +35,9 @@ const cases=['jn','Jue'].flatMap(theme=>[null,fixture].flatMap(item=>['joint','t
 const flatten=node=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(flatten):[node,...flatten(node.props?.children)];
 for(const {tree,kind} of cases){
  const dom=flatten(tree);
+ const notice=dom.find(n=>n.props?.className==='tk-ai-category-status');
+ assert.equal(!!notice,isStage);
+ if(notice){assert.equal(notice.props.role,'status');assert.match(notice.props.children,/検証環境ではAI分類提案は無効/);}
  for(const cl of ['tk-expense-sheet','tk-expense-header','tk-expense-scroll','tk-store-tools','tk-store-field','tk-expense-item-row','tk-item-index','tk-item-name','tk-item-amount','tk-item-tax','tk-expense-footer'])assert(dom.some(n=>(n.props?.className||'').split(' ').includes(cl)),kind+' '+cl);
  assert.equal(dom.some(n=>n.tag==='button'&&n.props.children==='個別指定'),kind==='joint');
  assert.equal(dom.some(n=>n.tag==='button'&&n.props.children==='共同クレカ（三井住友）'),kind==='joint');

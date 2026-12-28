@@ -21,9 +21,13 @@ const current={
  [lock]:'["2026-12"]',
  'tokuhara-addons-advance-donation-v1':'{"schema":2,"advances":[],"donations":[]}'
 };
-const rootFixture=data=>({households:{tokuhara_family_v1:{data:{...data,_diagnostic_ping_v1:'probe'}},other:{data:'excluded'}}});
+const rootFixture=data=>({households:{tokuhara_family_v1:{data:{...data,_write_epoch_v1:7,_diagnostic_ping_v1:'probe'}},other:{data:'excluded'}}});
 const encode=data=>gzipSync(Buffer.from(JSON.stringify(rootFixture(data))));
 const backup=nativeHousehold(encode(current),{capturedAt:testTime,validate});
+assert(!Object.hasOwn(backup,'_write_epoch_v1'));
+const legacyNative=rootFixture(current);delete legacyNative.households.tokuhara_family_v1.data._write_epoch_v1;
+assert.deepEqual(nativeHousehold(gzipSync(Buffer.from(JSON.stringify(legacyNative))),{capturedAt:testTime,validate}),backup);
+const invalidNative=rootFixture(current);invalidNative.households.tokuhara_family_v1.data._write_epoch_v1='7';assert.throws(()=>nativeHousehold(gzipSync(Buffer.from(JSON.stringify(invalidNative))),{capturedAt:testTime,validate}),/INVALID_HISTORY_INDEX/);
 assert(equal(Object.fromEntries(Object.entries(backup).filter(([k])=>k!=='schemaVersion'&&!k.startsWith('_'))),current));
 assert.throws(()=>nativeHousehold(gzipSync(Buffer.from('{}')),{capturedAt:testTime,validate}),/HOUSEHOLD_MISSING/);
 assert.throws(()=>nativeHousehold(Buffer.from([31,139,0,0]),{capturedAt:testTime,validate}),/INVALID_GZIP/);
@@ -78,22 +82,24 @@ assert.equal(backupHealth({lastVerifiedAt:testTime,now:new Date('2026-12-19T04:0
 assert.equal(backupHealth({lastVerifiedAt:testTime,now:new Date(testTime),notificationOk:false}),'NOTIFICATION_FAILED');
 // Restore drill uses actual production transport with a synthetic in-memory database and explicit endpoint guard.
 const recovered=(await unseal(before,{expectedId:ticket.id,expectedHash:ticket.sha256,validate,equal,unwrapKey})).backup;
-let db={...current,[month]:'{"variableExpenses":[]}',[lock]:'[]',_diagnostic_ping_v1:'live-probe'},etag=1,put=0,pre=null;
-const url='https://synthetic.invalid/household.json';
+let db={...current,[month]:'{"variableExpenses":[]}',[lock]:'[]',_diagnostic_ping_v1:'live-probe',_write_epoch_v1:7},etag=1,put=0,pre=null;
+const prefix='https://synthetic.invalid/households/synthetic',url=prefix+'/data.json';
 const tkRequireReadSession=()=> 'synthetic-user';
 const request=async (u,opts)=>{
+ assert.equal(opts.headers['X-Firebase-AppCheck'],'synthetic-appcheck');assert.equal(opts.cache,'no-store');
+ if(u===prefix+'/payroll_history_anchor_v1.json'||u===prefix+'/data/_write_epoch_v1.json'){assert.equal(opts.method,'GET');assert.equal(opts.headers['X-Firebase-ETag'],undefined);return {ok:true,json:async()=>u.endsWith('payroll_history_anchor_v1.json')?null:db._write_epoch_v1};}
  assert.equal(u,url);
  if(opts.method==='PUT'){
   if(opts.headers['if-match']!==String(etag))return {status:412,ok:false};
-  put++;db=JSON.parse(opts.body);etag++;return {ok:true,status:200};
+  const next=JSON.parse(opts.body);assert.equal(next._write_epoch_v1,db._write_epoch_v1+1);put++;db=next;etag++;return {ok:true,status:200};
  }
  return {ok:true,status:200,headers:{get:()=>String(etag)},json:async()=>structuredClone(db)};
 };
 const tkPrepareRestoreBackup=b=>prepareRestoreBackup(b,{tkRequireReadSession,getAuthTok:async()=> 'synthetic-token',getAppCheckTok:async()=> 'synthetic-appcheck',rootUrl:()=>url,request,tkValidateBackupData:validate});
 const restoreDeps={tkRequireReadSession,tkPrepareRestoreBackup,tkRestoreDeepEqual:equal,writePreRestoreBackup:s=>{pre=JSON.parse(s)},request,tkCloudBaselines:new Map(),clearCache(){}};
 await restoreBackupAtomically(recovered,restoreDeps);
-assert.equal(put,1);assert.equal(pre[lock],'[]');assert.equal(db[lock],current[lock]);
-assert(equal(db,{...current,_diagnostic_ping_v1:'live-probe'}));
+assert.equal(put,1);assert.equal(pre[lock],'[]');assert(!Object.hasOwn(pre,'_write_epoch_v1'));assert.equal(db[lock],current[lock]);
+assert(equal(db,{...current,_diagnostic_ping_v1:'live-probe',_write_epoch_v1:8}));
 assert(equal(calculateHouseholdTotals(JSON.parse(db['tokuhara-master-v2']),JSON.parse(db[month])),calculateHouseholdTotals(JSON.parse(current['tokuhara-master-v2']),JSON.parse(current[month]))));
 await restoreBackupAtomically(recovered,restoreDeps);assert.equal(put,1);
 const generations=Array.from({length:800},(_,i)=>({id:String(i),capturedAt:new Date(Date.UTC(2026,11,18-i,2)).toISOString(),verified:true}));

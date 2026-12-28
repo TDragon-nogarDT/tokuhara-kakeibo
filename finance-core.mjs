@@ -189,6 +189,24 @@ export function buildSharedExpensePayload({
   };
 }
 
+// Category-only projection. Never modify a receipt or the settlement ledger.
+const categoryIds=new Set(["food","dining","daily","transport","clothing","entertainment","travel","health","education","gift","furniture","other","invest","insurance","business","unclassified","beauty","housing","utilities","communication","tax"]);
+export const expenseCategoryId=id=>categoryIds.has(id)?id:"unclassified";
+export function expenseCategoryParts(row,{shared=true}={}){
+  if(!row||typeof row.total!=="number"||!Number.isFinite(row.total))return [];
+  const finite=n=>typeof n==="number"&&Number.isFinite(n);
+  const same=(a,b)=>finite(a)&&finite(b)&&Math.abs(a-b)<1e-7;
+  const shareKeys=shared?["tocchan","sae"].filter(k=>row[k]!=null):[];
+  const keys=["total",...shareKeys];
+  const part=(source,category)=>({category,total:source.total,tocchan:shared&&finite(source.tocchan)?source.tocchan:0,sae:shared&&finite(source.sae)?source.sae:0,...(category!=="unclassified"&&typeof source.subcategory==="string"&&source.subcategory?{subcategory:source.subcategory}:{})});
+  const hasItems=Array.isArray(row.items)&&row.items.length>0;
+  if(!hasItems||row.isIncome)return [part(row,expenseCategoryId(row.category))];
+  const valid=row.items.every(item=>item&&keys.every(k=>finite(item[k])))&&keys.every(k=>same(row.items.reduce((n,item)=>n+item[k],0),row[k]));
+  // Do not guess which category owns a difference or missing historical amounts.
+  // Keep the full recorded receipt amount (and shares) in unclassified instead.
+  if(!valid)return [part(row,"unclassified")];
+  return row.items.map(item=>part(item,expenseCategoryId(item.category)));
+}
 export function sumAmounts(entries = [], mapper = (entry) => entry) {
   return entries.reduce((sum, entry) => {
     const value = mapper(entry) || {};
@@ -283,14 +301,14 @@ export function calculateHouseholdTotals(master, monthData, forceLive = false) {
   const tocchanRequired = savingsTotal.tocchan + tocchanSharedBurden;
   const saeRequired = savingsTotal.sae + saeSharedBurden;
 
-  const catTotals = {};
-  variableExpenses.forEach((item) => {
-    const category = item.category || "other";
+  const catTotals = Object.create(null);
+  for (const item of variableExpenses) for (const part of expenseCategoryParts(item)) {
+    const category = part.category;
     catTotals[category] ||= { total: 0, tocchan: 0, sae: 0 };
-    catTotals[category].total += item.total || 0;
-    catTotals[category].tocchan += item.tocchan || 0;
-    catTotals[category].sae += item.sae || 0;
-  });
+    catTotals[category].total += part.total;
+    catTotals[category].tocchan += part.tocchan;
+    catTotals[category].sae += part.sae;
+  }
 
   const tocchanPaidForSae = routes.tocchanClaims.reduce((sum, item) => sum + (item.sae || 0), 0);
   const saePaidForTocchan = routes.saeClaims.reduce((sum, item) => sum + (item.tocchan || 0), 0);
@@ -416,6 +434,75 @@ export function buildSharedSpendingInsight({month,today,data,previousData}) {
   return {ordinary,current,day,days,actualToDate,forecast:current&&validCurrent&&actualToDate>=0&&elapsedRows.some(r=>!r.special&&!r.isIncome)?Math.round(actualToDate/day*days):null,
     comparison:comparedPrevious===null?null:{previousMonth,throughDay:comparableDay,current:comparedCurrent,previous:comparedPrevious,difference:comparedCurrent-comparedPrevious}};
 }
+
+// Read-only monthly budget comparison. Keep legacy food/dining budget IDs
+// distinct even when category reports group them under food.
+export function buildSharedBudgetReport({month,currentMonth,data,master,loaded=true}){
+  if(!reportMonthKey(month)||!reportMonthKey(currentMonth))return {status:"unavailable"};
+  if(month>currentMonth)return {status:"future"};
+  if(!loaded)return {status:"loading"};
+  const source=reportRows(data);
+  if(!source)return {status:"unavailable"};
+  const rows=source.filter(r=>!r.isIncome),ordinary=rows.filter(r=>!r.special);
+  const actuals=new Map();
+  for(const row of ordinary)for(const part of expenseCategoryParts(row)){
+    actuals.set(part.category,(actuals.get(part.category)||0)+part.total);
+  }
+  const budget=month===currentMonth?master?.budgets:data?._masterSnapshot?.budgets;
+  const known=budget!=null&&typeof budget==="object"&&!Array.isArray(budget)
+    &&Object.entries(budget).every(([k,v])=>categoryIds.has(k)&&k!=="unclassified"&&Number.isSafeInteger(v)&&v>=0);
+  const status=known?"ready":budget==null?"missing-budget":"invalid-budget";
+  const ids=new Set([...actuals.keys(),...(known?Object.keys(budget).filter(k=>budget[k]>0):[])]);
+  const categories=[...ids].map(category=>{
+    const actual=actuals.get(category)||0;
+    const limit=known&&Object.hasOwn(budget,category)&&budget[category]>0?budget[category]:null;
+    return {category,actual,budget:limit,remaining:limit===null?null:limit-actual,rate:limit===null?null:actual/limit};
+  }).sort((a,b)=>Math.max(0,-(b.remaining??0))-Math.max(0,-(a.remaining??0))||b.actual-a.actual||a.category.localeCompare(b.category));
+  const limited=categories.filter(r=>r.budget!==null),totalBudget=known?limited.reduce((n,r)=>n+r.budget,0):null,
+    budgetedActual=known?limited.reduce((n,r)=>n+r.actual,0):null;
+  return {status,current:month===currentMonth,ordinary:reportSum(ordinary),special:reportSum(rows.filter(r=>r.special)),
+    totalBudget,budgetedActual,remaining:totalBudget>0?totalBudget-budgetedActual:null,
+    unbudgetedActual:known?categories.filter(r=>r.budget===null).reduce((n,r)=>n+r.actual,0):null,
+    exceeded:limited.filter(r=>r.remaining<0).length,categories};
+}
+
+/** Reviewed comparison window: exactly the three preceding calendar months. */
+export function previousReportMonths(month,count=3){
+  if(!reportMonthKey(month)||Number(month.slice(0,4))<2||!Number.isInteger(count)||count<1||count>12)return [];
+  const months=[];for(let i=0;i<count;i++){month=reportPreviousMonth(month);months.unshift(month);}return months;
+}
+
+/** Shared expense review. A candidate is a recorded increase, not a savings
+ * commitment. Current month uses the same elapsed day for all four months.
+ * For cross-version classification, legacy dining is grouped with food. */
+export function buildSharedExpenseReview({month,today,records={},master,selectedMonthKnown=false}){
+  const out={fixed:null,variable:null,status:'unavailable',missing:[]};
+  const currentMonth=typeof today==='string'?today.slice(0,7):'';
+  if(!selectedMonthKnown||!reportMonthKey(month)||!reportMonthKey(currentMonth)||!reportDate(today,currentMonth)||month>currentMonth)return out;
+  const fixed=buildFixedCostReport({master,records,month,currentMonth,selectedMonthKnown});
+  if(fixed?.previous)out.fixed={previousMonth:fixed.previous.month,totalDelta:fixed.delta,
+    increases:fixed.changes.filter(r=>r.delta>0).map(r=>({...r,annualizedIncrease:r.delta*12})),
+    decreases:fixed.changes.filter(r=>r.delta<0)};
+  const baseline=previousReportMonths(month),months=[...baseline,month];
+  if(baseline.length!==3)return out;
+  const rows=months.map(m=>reportRows(records[m]));
+  out.missing=months.filter((m,i)=>!rows[i]||!rows[i].every(r=>reportDate(r.date,m)));
+  if(out.missing.length){out.status='missing';return out;}
+  const throughDay=month===currentMonth?Math.min(Number(today.slice(8)),...months.map(reportDays)):null;
+  const grouped=rows.map(monthRows=>{
+    const map=new Map();
+    for(const row of monthRows){if(row.special||row.isIncome||throughDay!==null&&Number(row.date.slice(8))>throughDay)continue;
+      for(const part of expenseCategoryParts(row)){const id=part.category==='dining'?'food':part.category;map.set(id,(map.get(id)||0)+part.total);}}
+    return map;
+  });
+  const ids=new Set(grouped.flatMap(map=>[...map.keys()]));
+  const categories=[...ids].map(category=>{const baselineTotal=grouped.slice(0,3).reduce((n,map)=>n+(map.get(category)||0),0),actual=grouped[3].get(category)||0,average=baselineTotal/3;
+    return {category,actual,baselineTotal,average,delta:actual-average};}).sort((a,b)=>b.delta-a.delta||a.category.localeCompare(b.category));
+  if(!categories.every(r=>[r.actual,r.baselineTotal,r.average,r.delta].every(Number.isFinite)))return out;
+  const actual=categories.reduce((n,r)=>n+r.actual,0),average=categories.reduce((n,r)=>n+r.average,0);
+  out.variable={baseline,throughDay,actual,average,delta:actual-average,categories};out.status='ready';return out;
+}
+
 /** Annual recorded variable expenses and savings settings. Historic savings are
  * only known when a monthly snapshot exists; live settings are not historical facts.
  */
@@ -434,7 +521,7 @@ export function buildSharedYearReport({year,currentMonth,records,master}) {
     result.months.push({month,variable,special,regular:variable-special,savings});
     result.variableSum+=variable;result.specialSum+=special;result.regularSum+=variable-special;
     if(savings!==null&&Number.isFinite(savings)){result.savingsSum+=savings;result.savingsKnown++;}
-    for(const row of rows){const cat=typeof row.category==='string'&&row.category?row.category:'other';result.catTotals[cat]=(result.catTotals[cat]||0)+row.total;}
+    for(const row of rows)for(const part of expenseCategoryParts(row)){const cat=part.category;result.catTotals[cat]=(result.catTotals[cat]||0)+part.total;}
   }
   return result;
 }
@@ -741,18 +828,22 @@ export function queryHouseholdReport({question,currentMonth,records,categories=[
     if(!values||!values.every(r=>reportDate(r.date,m))){missing.push(m);continue;}
     observed.push(m);
     for(const r of values){
-      if(r.isIncome||scope==='special'&&!r.special||scope==='regular'&&r.special||scope==='category'&&r.category!==category||scope==='merchant'&&!(typeof r.name==='string'&&r.name.normalize('NFKC').includes(merchant)))continue;
-      rows.push({name:typeof r.name==='string'&&r.name?r.name:'名称なし',date:r.date,total:r.total,category:labels.has(r.category)?r.category:null});
+      if(r.isIncome||scope==='special'&&!r.special||scope==='regular'&&r.special||scope==='merchant'&&!(typeof r.name==='string'&&r.name.normalize('NFKC').includes(merchant)))continue;
+      const parts=expenseCategoryParts(r);
+      const selected=scope==='category'?parts.filter(p=>p.category===category):parts;
+      if(scope==='category'&&!selected.length)continue;
+      // Count receipts, not individual items. Only category sum uses allocated item amounts.
+      rows.push({name:typeof r.name==='string'&&r.name?r.name:'名称なし',date:r.date,total:scope==='category'?reportSum(selected):r.total,category:labels.has(r.category)?r.category:null,parts});
     }
   }
   const total=observed.length?(fixed?fixedAmounts.reduce((a,b)=>a+b,0):reportSum(rows)):null;
   if(total!==null&&!Number.isFinite(total))return fail('金額が集計可能な範囲を超えています。');
   const breakdown=new Map();
-  if(kind==='categories')for(const row of rows){const key=row.category;breakdown.set(key,(breakdown.get(key)||0)+row.total);}
+  if(kind==='categories')for(const row of rows)for(const part of row.parts){const key=labels.has(part.category)?part.category:null;breakdown.set(key,(breakdown.get(key)||0)+part.total);}
   if([...breakdown.values()].some(v=>!Number.isFinite(v)))return fail('金額が集計可能な範囲を超えています。');
   return {kind,label,months,observed,missing,total,count:observed.length&&!fixed?rows.length:null,
     breakdown:[...breakdown].map(([key,total])=>({label:labels.get(key)||'未分類',total})).sort((a,b)=>b.total-a.total),
-    top:kind==='top'?rows.filter(r=>r.total>0).sort((a,b)=>b.total-a.total||a.date.localeCompare(b.date)).slice(0,5):[]};
+    top:kind==='top'?rows.filter(r=>r.total>0).sort((a,b)=>b.total-a.total||a.date.localeCompare(b.date)).slice(0,5).map(({parts,...row})=>row):[]};
 }
 
 // Display-only whole-yen transfer instructions. Keep recorded shares and raw balances unchanged.
@@ -800,22 +891,159 @@ export function buildHouseholdReportSummary({totals,personalData={},recurringByP
 
 // Comparable calendar-use-month annual totals. Exclude incomplete months rather
 // than filling with zero or applying today's fixed/recurring settings retroactively.
+// All new amounts are projections of the existing monthly report; never persist them.
 export function buildHouseholdYearOverview({year,currentMonth,records={},personalRecords={},master,recurringByMonth={}}={}) {
-  const out={months:[],covered:0,income:0,netSpending:0,net:0};
-  if(!/^\d{4}$/.test(year)||!reportMonthKey(currentMonth))return out;
+  const keys=['jointFixed','subscriptions','jointVariable','tocchanRecurring','tocchanVariable','saeRecurring','saeVariable','otherIncome','ordinaryVariable','specialVariable'];
+  const zero=()=>Object.fromEntries(keys.map(k=>[k,0]));
+  const out={months:[],covered:0,income:0,netSpending:0,net:0,breakdown:zero(),variableParts:[],balanceRate:null};
+  if(!/^\d{4}$/.test(year)||!reportMonthKey(currentMonth)||!master)return out;
+  const validRows=rows=>Array.isArray(rows)&&rows.every(r=>r&&typeof r.total==='number'&&Number.isFinite(r.total));
+  const finite=n=>typeof n==='number'&&Number.isFinite(n);
+  const people=['tocchan','sae'],categories=new Map();
+  const addCategory=(row,shared,monthly)=>{
+    for(const part of expenseCategoryParts(row,{shared})){
+      const key=JSON.stringify([part.category,part.subcategory||null]);
+      const existing=categories.get(key)||{category:part.category,...(part.subcategory?{subcategory:part.subcategory}:{}),total:0};
+      existing.total+=part.total;categories.set(key,existing);
+      const m=monthly.get(key)||{category:part.category,...(part.subcategory?{subcategory:part.subcategory}:{}),total:0};
+      m.total+=part.total;monthly.set(key,m);
+    }
+  };
   for(let i=1;i<=12;i++){
     const month=year+'-'+String(i).padStart(2,'0');
     if(month>currentMonth)break;
     const joint=records[month],personal=personalRecords[month]||{},live=month===currentMonth;
-    const jointKnown=!!reportRows(joint)&&(live||
-      (Array.isArray(joint?._masterSnapshot?.fixedExpenses)&&Array.isArray(joint?._masterSnapshot?.subscriptions)));
-    const personalLoaded=['tocchan','sae'].every(p=>personal[p]&&Array.isArray(personal[p].expenses)&&(live||Array.isArray(personal[p]._recurringSnapshot)));
-    if(!jointKnown||!personalLoaded){out.months.push({month,reason:!jointKnown?'共同費記録・固定費設定不足':'個人費記録・定期費設定不足'});continue;}
+    const exclude=reason=>out.months.push({month,reason});
+    const settings=live?master:joint?._masterSnapshot;
+    const jointKnown=!!reportRows(joint)&&validRows(settings?.fixedExpenses)&&validRows(settings?.subscriptions)&&
+      [...settings.fixedExpenses,...settings.subscriptions].every(r=>validRows([joint.fixedOverrides?.[r.id]||r]))&&
+      joint.variableExpenses.every(r=>r.method==null||typeof r.method==='string');
+    if(!jointKnown){exclude('共同費記録・固定費設定不足');continue;}
+    const personalLoaded=people.every(p=>personal[p]&&validRows(personal[p].expenses)&&(live||validRows(personal[p]._recurringSnapshot)));
+    if(!personalLoaded){exclude('個人費記録・定期費設定不足');continue;}
+    // The caller supplies the same effective recurring rows as the monthly UI.
+    // A genuinely empty historic snapshot is also known if the caller omitted its projection.
+    const recurring=Object.fromEntries(people.map(p=>[p,recurringByMonth[month]?.[p]??(!live&&personal[p]._recurringSnapshot.length===0?[]:null)]));
+    if(!people.every(p=>validRows(recurring[p]))){exclude('個人費の定期費設定不足');continue;}
+    if(!people.every(p=>finite(personal[p].income)&&(personal[p].bonus==null||finite(personal[p].bonus)))){exclude('給与・賞与入力確認');continue;}
     const totals=calculateHouseholdTotals(master,joint,live);
-    const summary=buildHouseholdReportSummary({totals,personalData:personal,recurringByPerson:recurringByMonth[month],jointKnown,personalLoaded});
-    if(!summary.complete){out.months.push({month,reason:'給与入力確認'});continue;}
-    out.months.push({month,income:summary.income,netSpending:summary.netSpending,net:summary.net});
+    const summary=buildHouseholdReportSummary({totals,personalData:personal,recurringByPerson:recurring,jointKnown,personalLoaded});
+    if(!summary.complete){exclude('給与入力確認');continue;}
+    const b=zero();
+    b.jointFixed=totals.fixed.total;b.subscriptions=totals.subs.total;
+    const consume=(rows,key,shared,variable)=>{
+      for(const r of rows){
+        if(r.isIncome){b.otherIncome-=r.total;continue;}
+        b[key]+=r.total;
+        if(variable){b[r.special?'specialVariable':'ordinaryVariable']+=r.total;}
+      }
+    };
+    consume(joint.variableExpenses,'jointVariable',true,true);
+    for(const p of people){
+      consume(personal[p].expenses,p+'Variable',false,true);
+      consume(recurring[p],p+'Recurring',false,false);
+    }
+    const reconstructed=b.jointFixed+b.subscriptions+b.jointVariable+b.tocchanRecurring+b.tocchanVariable+b.saeRecurring+b.saeVariable-b.otherIncome;
+    if(![summary.income,summary.netSpending,summary.net,...Object.values(b)].every(finite)||Math.abs(reconstructed-summary.netSpending)>1e-7){exclude('金額の照合が必要');continue;}
+    // Income receipts are excluded from category spending, signed refunds retained.
+    const monthly=new Map();
+    for(const r of joint.variableExpenses)if(!r.isIncome)addCategory(r,true,monthly);
+    for(const p of people)for(const r of personal[p].expenses)if(!r.isIncome)addCategory(r,false,monthly);
+    // Additional read-only components for the forecast; existing totals remain identical.
+    const salary=people.reduce((n,p)=>n+summary.people[p].salary,0),bonus=people.reduce((n,p)=>n+summary.people[p].bonus,0);
+    out.months.push({month,income:summary.income,netSpending:summary.netSpending,net:summary.net,salary,bonus,breakdown:b,variableParts:[...monthly.values()]});
     out.covered++;out.income+=summary.income;out.netSpending+=summary.netSpending;out.net+=summary.net;
+    for(const k of keys)out.breakdown[k]+=b[k];
+  }
+  out.variableParts=[...categories.values()];
+  out.balanceRate=out.covered&&out.income>0?out.net/out.income:null;
+  return out;
+}
+
+/** Year-end reference forecast. All past calendar months in the year must have
+ * valid records. Three preceding months form the ordinary-month baseline;
+ * current month is counted exactly once, as recorded when closed or projected
+ * when open; no unrecorded bonus/special costs/other receipts are invented. */
+export function buildHouseholdYearForecast({year,currentMonth,overview,previousOverview,closedMonths=[]}={}){
+  const out={status:'unavailable',missing:[]};
+  if(!/^\d{4}$/.test(year)||!reportMonthKey(currentMonth)||year!==currentMonth.slice(0,4))return out;
+  const rows=new Map([...(previousOverview?.months||[]),...(overview?.months||[])].map(m=>[m.month,m]));
+  const fixedKeys=['jointFixed','subscriptions','tocchanRecurring','saeRecurring'];
+  const valid=m=>!!m&&!m.reason&&[m.income,m.netSpending,m.net,m.salary,m.bonus,m.breakdown?.ordinaryVariable,m.breakdown?.specialVariable,m.breakdown?.otherIncome,...fixedKeys.map(k=>m.breakdown?.[k])].every(Number.isFinite)&&Math.abs(m.income-m.salary-m.bonus)<1e-7&&Math.abs(m.income-m.netSpending-m.net)<1e-7;
+  const period=Array.from({length:12},(_,i)=>year+'-'+String(i+1).padStart(2,'0'));
+  const currentClosed=new Set(closedMonths).has(currentMonth),past=period.filter(m=>m<currentMonth||m===currentMonth&&currentClosed),future=period.filter(m=>!past.includes(m));
+  const baseline=previousReportMonths(currentMonth);
+  out.missing=[...new Set([...past,...(future.length?baseline:[])].filter(m=>!valid(rows.get(m))))];
+  if(out.missing.length||future.length&&baseline.length!==3){out.status='missing';return out;}
+  const totals=past.reduce((s,m)=>{const row=rows.get(m);return {income:s.income+row.income,spending:s.spending+row.netSpending,net:s.net+row.net};},{income:0,spending:0,net:0});
+  if(!future.length)return {status:'complete',actual:totals,actualMonths:past,yearEnd:totals.net,projected:0,baseline:[]};
+  const average=read=>Math.round(baseline.reduce((n,m)=>n+read(rows.get(m)),0)/3);
+  const fixed=b=>fixedKeys.reduce((n,k)=>n+b[k],0);
+  const ordinary={salary:average(r=>r.salary),fixed:average(r=>fixed(r.breakdown)),variable:average(r=>r.breakdown.ordinaryVariable)};
+  // Negative ordinary expenses may be genuine net refunds; retain historical
+  // actuals but do not predict further net refund months from them.
+  ordinary.variable=Math.max(0,ordinary.variable);
+  if(ordinary.salary<0||ordinary.fixed<0||!Object.values(ordinary).every(Number.isSafeInteger))return out;
+  const current=rows.get(currentMonth),currentIncluded=!currentClosed&&valid(current);
+  const projections=future.map(month=>{
+    if(month===currentMonth&&currentIncluded){const b=current.breakdown;
+      const spending=fixed(b)+Math.max(ordinary.variable,b.ordinaryVariable)+b.specialVariable-b.otherIncome;
+      return {month,income:current.income,spending,net:current.income-spending,source:'current-record'};}
+    const spending=ordinary.fixed+ordinary.variable;
+    return {month,income:ordinary.salary,spending,net:ordinary.salary-spending,source:'baseline'};
+  });
+  const projected=projections.reduce((n,r)=>n+r.net,0),yearEnd=totals.net+projected;
+  if(![...Object.values(totals),projected,yearEnd,...projections.flatMap(r=>[r.income,r.spending,r.net])].every(Number.isFinite))return out;
+  return {status:'ready',actual:totals,actualMonths:past,baseline,ordinary,projections,projected,yearEnd,currentIncluded,currentClosed};
+}
+
+/** Side-by-side values only, not an investment return or reconciliation.
+ * Asset deltas require a complete and unchanged set of accounts. */
+export function buildHouseholdAssetFlow({month,currentMonth,householdMonth,assetAnalysis,closed=false}={}){
+  if(!reportMonthKey(month)||!reportMonthKey(currentMonth)||month>currentMonth)return {status:'future',cash:null,asset:null};
+  const cash=householdMonth?.month===month&&!householdMonth.reason&&Number.isFinite(householdMonth.net)?householdMonth.net:null;
+  const a=assetAnalysis,scopeChanged=a?.scope?.changed===true;
+  const asset=a?.month===month&&a?.prevMonth===reportPreviousMonth(month)&&a.current?.complete&&a.previous?.complete&&a.scope?.changed===false&&Number.isFinite(a.netChange)?a.netChange:null;
+  return {status:cash!==null&&asset!==null?'ready':'incomplete',cash,asset,scopeChanged,closed:!!closed,current:month===currentMonth};
+}
+
+// Compare only the intersection of fully comparable, elapsed calendar-use months.
+// Never infer missing months or treat a missing year as zero.
+export function buildHouseholdYearComparison({year,currentMonth,currentOverview,previousOverview}={}){
+  const keys=['income','netSpending','net'];
+  const blank=()=>({income:0,netSpending:0,net:0,breakdown:{}});
+  const out={pairs:[],excluded:[],eligible:0,current:blank(),previous:blank(),metrics:null,categories:[]};
+  if(!/^\d{4}$/.test(year)||!reportMonthKey(currentMonth)||Number(year)<2)return out;
+  const priorYear=String(Number(year)-1).padStart(4,'0');
+  const byMonth=q=>new Map((q?.months||[]).map(m=>[m.month,m]));
+  const curr=byMonth(currentOverview),prev=byMonth(previousOverview),groups=new Map();
+  const valid=m=>m&&!m.reason&&keys.every(k=>typeof m[k]==='number'&&Number.isFinite(m[k]))&&m.breakdown&&Array.isArray(m.variableParts);
+  const compare=(current,previous)=>({current,previous,delta:current-previous,rate:previous>0?(current-previous)/previous:null});
+  const sum=(target,m,side)=>{
+    for(const k of keys)target[k]+=m[k];
+    for(const [k,v] of Object.entries(m.breakdown))target.breakdown[k]=(target.breakdown[k]||0)+v;
+    for(const p of m.variableParts){
+      const id=p.category==='dining'?'food':p.category;
+      const g=groups.get(id)||{category:id,current:0,previous:0,parts:new Map()};
+      const key=JSON.stringify([p.category,p.subcategory||null]);
+      const d=g.parts.get(key)||{category:p.category,subcategory:p.subcategory||null,current:0,previous:0};
+      g[side]+=p.total;d[side]+=p.total;g.parts.set(key,d);groups.set(id,g);
+    }
+  };
+  for(let i=1;i<=12;i++){
+    const suffix='-'+String(i).padStart(2,'0'),month=year+suffix,prior=priorYear+suffix;
+    if(month>currentMonth)break;
+    if(month===currentMonth){out.excluded.push({month,reason:'当月は途中経過のため対象外'});break;}
+    out.eligible++;
+    const a=curr.get(month),b=prev.get(prior);
+    if(!valid(a)){out.excluded.push({month,reason:'対象年：'+(a?.reason||'記録不足')});continue;}
+    if(!valid(b)){out.excluded.push({month,reason:'前年：'+(b?.reason||'記録不足')});continue;}
+    out.pairs.push({month,priorMonth:prior,...Object.fromEntries(keys.map(k=>[k,compare(a[k],b[k])]))});
+    sum(out.current,a,'current');sum(out.previous,b,'previous');
+  }
+  if(out.pairs.length){
+    out.metrics=Object.fromEntries(keys.map(k=>[k,compare(out.current[k],out.previous[k])]));
+    out.categories=[...groups.values()].map(g=>({category:g.category,...compare(g.current,g.previous),parts:[...g.parts.values()].map(d=>({...d,...compare(d.current,d.previous)})).sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta))})).sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta));
   }
   return out;
 }

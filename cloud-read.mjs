@@ -1,3 +1,4 @@
+import {guardedLeafRead,guardedLeafPut} from "./payroll-feature.mjs";
 // Protected read paths only. All Firebase, authentication and storage dependencies are supplied by the caller.
 export async function readCloudState(key,{tkRequireReadSession,isOffline,getAuthTok,getAppCheckTok,tkCloudPathUrl,request}){
  const sessionUid=tkRequireReadSession();
@@ -6,11 +7,11 @@ export async function readCloudState(key,{tkRequireReadSession,isOffline,getAuth
  const appCheck=await getAppCheckTok(),url=tkCloudPathUrl(key,token);
  tkRequireReadSession(sessionUid);
  const headers={"X-Firebase-ETag":"true"};if(!appCheck)throw Error("アプリ認証（App Check）を取得できません。通信を中止しました。再読み込みしてください");headers["X-Firebase-AppCheck"]=appCheck;
- const response=await request(url,{method:"GET",headers,cache:"no-store"});
+ const {response,epoch}=await guardedLeafRead(url,{method:"GET",headers,cache:"no-store"},{request,checkSession:()=>tkRequireReadSession(sessionUid)});
  if(!response.ok)throw Error(`最新データ取得失敗 (HTTP ${response.status})`);
  const etag=response.headers.get("ETag");if(!etag)throw Error("競合防止用ETagが取得できません");
  const raw=await response.json();tkRequireReadSession(sessionUid);if(raw!==null&&typeof raw!=="string")throw Error("クラウド上の保存形式が不正です");
- return {raw,etag,url,appCheck,sessionUid};
+ return {raw,etag,url,appCheck,sessionUid,epoch};
 }
 
 export async function readHouseholdRecord(key,{tkRequireReadSession,getDb,tokLocalCacheKey,readSnapshot,tkSetWriteBaseline,writeCache,readCache,isOffline}){

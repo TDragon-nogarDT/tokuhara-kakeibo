@@ -12,7 +12,8 @@ import {pathToFileURL} from 'node:url';
 import {syntheticAcceptance} from './synthetic-acceptance.mjs';
 import {publicModules} from './public-files.mjs';
 
-const [root='.',driver,chrome]=process.argv.slice(2);
+const [root='.',driver,chrome,mode]=process.argv.slice(2);
+assert(mode===undefined||mode==='--annual-only'||mode==='--yoy-only'||mode==='--budget-only'||mode==='--insights-only');
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 let harness=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].find(m=>m[2].includes('function xde(')&&m[2].includes('function TkLocalQuery('))?.[2];
 assert(harness,'Missing bundled app root');
@@ -84,6 +85,7 @@ const server=http.createServer(async(req,res)=>{
   if(url.pathname==='/harness.mjs')return reply(200,harness,{'Content-Type':'text/javascript; charset=utf-8'});
   if(modules.has(url.pathname))return reply(200,fs.readFileSync(path.join(root,url.pathname.slice(1))),{'Content-Type':'text/javascript; charset=utf-8'});
  }
+ if(url.pathname===dbPrefix.slice(0,-1)+'.json'&&req.method==='GET'&&url.search==='?auth=synthetic-only'&&req.headers['x-firebase-appcheck']==='synthetic-only'){reads.push('root');return reply(200,JSON.stringify(Object.fromEntries(records)),{'Content-Type':'application/json',ETag:'"synthetic-root"'});}
  const key=url.pathname.startsWith(dbPrefix)&&url.pathname.endsWith('.json')?decodeURIComponent(url.pathname.slice(dbPrefix.length,-5)):null;
  if(!key||!/^[-a-zA-Z0-9_]+$/.test(key)||url.search!=='?auth=synthetic-only'||req.headers['x-firebase-appcheck']!=='synthetic-only'){
   rejected.push([req.method,url.pathname]);return reply(403,'forbidden');
@@ -150,12 +152,31 @@ try{
  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
  for(const width of [412,1366]){
   reset();
+  if(mode==='--budget-only')records.set('tokuhara-master-v2',JSON.stringify({...fixture.master,budgets:{food:3000,other:10000,dining:0}}));
+  if(mode==='--insights-only'){
+   // Keep October in the same account scope but intentionally leave its balances missing.
+   records.set('tokuhara-asset-master-v1',JSON.stringify({...fixture.assets,setupComplete:true,accounts:fixture.assets.accounts.map(a=>({...a,startMonth:'2026-10'}))}));
+   for(let i=1;i<=11;i++){
+    const m='2026-'+String(i).padStart(2,'0'),oldMaster={...fixture.master,fixedExpenses:fixture.master.fixedExpenses.map(r=>({...r,total:9000,tocchan:4500,sae:4500}))};
+    records.set('tokuhara-month-'+m+'-v2',JSON.stringify({...fixture.joint,_masterSnapshot:oldMaster,variableExpenses:[{...fixture.joint.variableExpenses[0],name:'検証用共同費 '+m,date:m+'-01',total:1000,tocchan:500,sae:500,rawAmt:'1000'}]}));
+    records.set('personal_'+m+'_tocchan',JSON.stringify({...fixture.personalA,bonus:0,expenses:fixture.personalA.expenses.map(r=>({...r,date:m+'-03'})),_recurringSnapshot:[]}));
+    records.set('personal_'+m+'_sae',JSON.stringify({...fixture.personalB,_recurringSnapshot:[]}));
+   }
+  }
+  if(mode==='--yoy-only'){
+   const current='2026-11',prior='2025-11';
+   for(const m of [current,prior]){
+    records.set('tokuhara-month-'+m+'-v2',JSON.stringify({...fixture.joint,_masterSnapshot:fixture.master,variableExpenses:m===prior?[]:fixture.joint.variableExpenses}));
+    records.set('personal_'+m+'_tocchan',JSON.stringify({...fixture.personalA,income:m===prior?100000:120000,_recurringSnapshot:[]}));
+    records.set('personal_'+m+'_sae',JSON.stringify({...fixture.personalB,_recurringSnapshot:[]}));
+   }
+  }
   const context=await browser.newContext({viewport:{width,height:850},locale:'ja-JP',timezoneId:'Asia/Tokyo',serviceWorkers:'block',reducedMotion:'reduce'});
   const errors=[],blocked=[];
   await context.route('**/*',route=>{
    const req=route.request(),url=new URL(req.url());
    const asset=url.origin===origin&&req.method()==='GET'&&!url.search&&(url.pathname==='/'||url.pathname==='/harness.mjs'||modules.has(url.pathname));
-   const synthetic=url.origin===origin&&url.pathname.startsWith(dbPrefix)&&url.search==='?auth=synthetic-only'&&['GET','PUT'].includes(req.method());
+   const synthetic=url.origin===origin&&(url.pathname.startsWith(dbPrefix)||url.pathname===dbPrefix.slice(0,-1)+'.json')&&url.search==='?auth=synthetic-only'&&['GET','PUT'].includes(req.method());
    const addon=url.origin===origin&&req.method()==='GET'&&url.pathname==='/nextphase.html'&&url.search==='?embedded=1';
    if(asset||synthetic||addon)return route.continue();
    if(url.origin!==origin)blocked.push(url.origin);
@@ -167,6 +188,96 @@ try{
    await page.goto(origin);
    await monthSelect(page).waitFor({state:'visible'});assert.equal(await monthSelect(page).inputValue(),fixture.month);
    await visible(page,'家族全体の収支');await visible(page,'¥230,000',true);await visible(page,'¥15,300',true);await visible(page,'¥214,700',true);
+   if(mode==='--insights-only'){
+    const before=new Map(records);
+    await navigate(page,'レポート');await click(page,'月次');
+    const review=page.getByRole('region',{name:'支出の見直し候補'});
+    await review.getByText('+¥2,800',{exact:true}).first().waitFor({state:'visible'});
+    await review.getByText('+¥12,000/年',{exact:false}).waitFor({state:'visible'});
+    await review.getByText('2026-09〜2026-11・4か月とも19日まで',{exact:false}).waitFor({state:'visible'});
+    await click(page,'年間');const forecast=page.getByRole('region',{name:'年間収支の着地予測'});
+    await forecast.getByText('+¥2,519,200',{exact:true}).waitFor({state:'visible'});
+    await forecast.getByText('当月は登録済み給与・賞与',{exact:false}).waitFor({state:'visible'});
+    await click(page,'資産');const flow=page.getByRole('region',{name:'家計収支と純資産増減'});
+    await flow.getByText('+¥214,700',{exact:true}).waitFor({state:'visible'});
+    await flow.getByText('+¥12,000',{exact:true}).waitFor({state:'visible'});
+    await page.getByRole('button',{name:'テーマ切替',exact:true}).first().click();
+    await flow.getByText('+¥12,000',{exact:true}).waitFor({state:'visible'});
+    // The app unmounts its report while loading the new month. Confirm the
+    // newly selected month's joint data has arrived, then reopen the asset tab.
+    const reopenAssetMonth=async m=>{
+     await navigate(page,'共同費');await click(page,'💳 変動費');
+     await monthSelect(page).selectOption(m);
+     await visible(page,'検証用共同費 '+m,true);
+     await navigate(page,'レポート');await click(page,'資産');
+     assert.equal(await monthSelect(page).inputValue(),m);
+    };
+    await reopenAssetMonth('2026-11');
+    await flow.getByText('当月・前月の残高が未入力または比較できません。',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await flow.getByText('+¥12,000',{exact:true}).count(),0);
+    await reopenAssetMonth('2026-10');
+    await flow.getByText('口座構成が変わったため、同一範囲の純資産増減として比較しません。',{exact:true}).waitFor({state:'visible'});
+    assert.equal(writes.length,0,'RC20 insights must be read-only');
+    assert.deepEqual(records,before,'RC20 leaves every record unchanged');
+    assert.deepEqual(rejected,[]);assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
+    console.log('PASS: RC20 review, forecast, asset flow, theme, month transition, no writes/external requests '+width);
+    continue;
+   }
+   if(mode==='--budget-only'){
+    await navigate(page,'共同費');
+    await click(page,'💳 変動費');
+    const panel=page.getByRole('region',{name:'共同変動費の予算・実績'});
+    await panel.getByText('¥3,800',{exact:true}).first().waitFor({state:'visible'});
+    await panel.getByText('¥13,000',{exact:true}).waitFor({state:'visible'});
+    await panel.getByText('1件',{exact:true}).waitFor({state:'visible'});
+    await panel.getByText('カテゴリ別の予算・実績（超過優先）',{exact:true}).click();
+    await panel.getByText('超過 ¥800',{exact:true}).waitFor({state:'visible'});
+    await navigate(page,'レポート');await click(page,'月次');
+    await panel.getByText('¥13,000',{exact:true}).waitFor({state:'visible'});
+    await monthSelect(page).selectOption(fixture.prior);
+    await panel.getByText('当時の予算記録がないため実績のみ表示します。現在の予算は遡及適用しません。',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await panel.getByText('¥13,000',{exact:true}).count(),0);
+    assert.equal(writes.length,0,'budget comparison must be read only');
+    assert.deepEqual(rejected,[]);assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
+    console.log('PASS: budget comparison, per-category excess and historical record limit, shared and report routes, read-only '+width);
+    continue;
+   }
+   if(mode==='--yoy-only'){
+    await navigate(page,'レポート');await click(page,'年間');
+    await visible(page,'比較可能 2 / 12 ヶ月');
+    await click(page,'前年比を表示');await visible(page,'比較対象 1 / 11 ヶ月',true);
+    const panel=page.locator('section').filter({has:page.getByText('前年比・支出傾向（同月比較）',{exact:true})}).last();
+    const incomeRow=panel.getByText('手取り収入',{exact:true}).locator('..');
+    await incomeRow.getByText('¥210,000',{exact:true}).waitFor({state:'visible'});
+    await incomeRow.getByText('¥230,000',{exact:true}).waitFor({state:'visible'});
+    assert((await incomeRow.innerText()).includes('+¥20,000'));
+    const spendingRow=panel.getByText('支出純額',{exact:true}).locator('..');
+    assert((await spendingRow.innerText()).includes('+¥3,800'));
+    await visible(page,'品目別の増減（変動費）',true);
+    await page.locator('summary').filter({hasText:'比較対象外の理由'}).click();
+    await visible(page,'2026-12：当月は途中経過のため対象外',true);
+    assert.equal(writes.length,0,'comparison must be read only');
+    assert.deepEqual(rejected,[]);assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
+    console.log('PASS: prior-year same-month comparison, category and exclusion UI, read-only '+width);
+    continue;
+   }
+   if(mode==='--annual-only'){
+    await navigate(page,'レポート');await click(page,'年間');
+    await visible(page,'2026年 家族全体の収支');await visible(page,'比較可能 1 / 12 ヶ月');
+    await visible(page,'¥214,700',true);await visible(page,'93.3%',true);
+    await visible(page,'支出の内訳（対象月のみ）');await visible(page,'家族の品目別分類（対象月の変動費）');
+    await visible(page,'共同固定費',true);await visible(page,'¥3,800',true);
+    await page.locator('summary').filter({hasText:'月別収支・対象外の理由'}).click();
+    await visible(page,'2026-12（当月・途中）');await visible(page,'共同費記録・固定費設定不足');
+    await click(page,'前年比を表示');await visible(page,'比較対象 0 / 11 ヶ月',true);
+    await visible(page,'比較可能な同月がありません。',true);
+    await click(page,'月次');await visible(page,'家族全体の収支');
+    assert.equal(writes.length,0,'annual report must be read only');
+    assert.deepEqual(rejected,[],'unexpected annual synthetic HTTP operation');
+    assert.deepEqual(errors,[],'annual browser errors');assert.deepEqual(blocked,[],'unexpected annual external requests');
+    console.log('PASS: annual income/spending/balance-rate, category and monthly coverage, read-only browser '+width);
+    continue;
+   }
    const alertButton=page.getByRole('button',{name:'OneDrive設定を開く',exact:true});
    assert.equal(await alertButton.count(),0);
    await page.evaluate(()=>window.syntheticBackupAlert('フォルダ権限がないため、自動保存を実行できません。'));
@@ -188,12 +299,12 @@ try{
    assert.equal(writes.length,0,'cancelled joint/personal drafts do not write');
    await navigate(page,'管理');await visible(page,'振込管理');
    await navigate(page,'レポート');await visible(page,'家族全体の収支');await visible(page,'¥214,700',true);
-   await click(page,'年間');await visible(page,'2026年 家族全体の収支');await visible(page,'比較可能 1 / 12 ヶ月');await visible(page,'¥214,700',true);
+   await click(page,'年間');await visible(page,'2026年 家族全体の収支');await visible(page,'比較可能 1 / 12 ヶ月');await visible(page,'¥214,700',true);await visible(page,'収支差額率');await visible(page,'支出の内訳（対象月のみ）');await visible(page,'家族の品目別分類（対象月の変動費）');await visible(page,'93.3%',true);
    await visible(page,'給与・賞与の年収（支給年基準）');
    await click(page,'月次');await visible(page,'家族全体の収支');
    await click(page,'資産');await visible(page,'純資産 12か月推移');await visible(page,'¥42,000',true);
    await click(page,'資産の残高入力・設定を開く');await visible(page,'残高を保存',true);await visible(page,'検証用預金',true);
-   await click(page,'📊 年収');await visible(page,'2026年 家族全体の収支');await click(page,'この年の年収を集計する');await visible(page,'給与・賞与の控除差額分析');
+   await click(page,'📊 年収・税金');await visible(page,'2026年分');await visible(page,'年間サマリー');await page.locator('summary').filter({hasText:'従来の年収・月別明細集計'}).click();await click(page,'この年の年収を集計する');await visible(page,'給与・賞与の控除差額分析');
    await navigate(page,'管理');await click(page,'🧾 立替・寄附');
    const iframe=page.locator('#tokuhara-nextphase-frame'),frame=page.frameLocator('#tokuhara-nextphase-frame');
    await frame.getByText('立替・会社精算管理',{exact:true}).waitFor({state:'visible'});
@@ -275,5 +386,5 @@ try{
    console.log('PASS: month isolation, reload persistence and network boundaries '+width);
   }finally{await context.close();}
  }
- console.log('PASS: whole app acceptance on mobile and desktop, synthetic data only');
+ console.log(mode==='--insights-only'?'PASS: RC20 insights on mobile and desktop, synthetic data only':mode==='--budget-only'?'PASS: budget acceptance on mobile and desktop, synthetic data only':mode==='--yoy-only'?'PASS: year-over-year acceptance on mobile and desktop, synthetic data only':mode==='--annual-only'?'PASS: annual report acceptance on mobile and desktop, synthetic data only':'PASS: whole app acceptance on mobile and desktop, synthetic data only');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

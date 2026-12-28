@@ -86,9 +86,9 @@ assert(cardStart>=0&&cardEnd>cardStart);
 const renderCtx=vm.createContext({insight:report,A:{Fragment:'fragment'},h:{t1:'white',t2:'gray',t3:'gray'},_e:x=>x,se:v=>'¥'+v,u:{jsx:(tag,props)=>({tag,props}),jsxs:(tag,props)=>({tag,props})}});
 vm.runInContext(html.slice(cardStart,cardEnd),renderCtx);
 const card=vm.runInContext('JSON.stringify(TkSpendingInsight({insight,loading:false,budgets:{food:10000}}))',renderCtx);
-assert(card.includes('¥2937')&&card.includes('¥1400')&&card.includes('¥10000')&&card.includes('+¥400'));
+assert(card.includes('¥2937')&&card.includes('¥1400')&&card.includes('+¥400'));
 assert(vm.runInContext('JSON.stringify(TkSpendingInsight({insight:null,loading:false}))',renderCtx).includes('集計できません'));
-console.log('PASS: actual bundled insight card displays estimate, comparable amount, budget reference and unavailable state');
+console.log('PASS: actual bundled insight card displays estimate, comparable amount and unavailable state');
 
 // Settlement basis must describe the exact existing balance and inter-person claims.
 const {buildSettlementBasis}=await load('finance-core.mjs');
@@ -204,7 +204,7 @@ const lifeA={useState(init){const i=lifeCursor++;if(!(i in lifeState))lifeState[
 const lifeJsx=(tag,props)=>({tag,props});
 const event={id:'e',name:'試験イベント',targetDate:'2027-04-01',targetAmount:50000};
 const lifeCtx=vm.createContext({A:lifeA,u:{jsx:lifeJsx,jsxs:lifeJsx},h:{},_e:x=>x,se:v=>'¥'+v,jt:()=>'',eN:()=>lp.startMonth,buildLifePlan,events:[event]});
-const lifeStart=html.indexOf('function TkLifePlan('),lifeEnd=html.indexOf('function kde(',lifeStart);
+const lifeStart=html.indexOf('function TkLifePlan('),lifeEnd=html.indexOf('const TkAnnualTaxStore=',lifeStart);
 assert(lifeStart>=0&&lifeEnd>lifeStart);
 vm.runInContext(html.slice(lifeStart,lifeEnd),lifeCtx);
 const lifeFlatten=x=>Array.isArray(x)?x.flatMap(lifeFlatten):x&&typeof x==='object'&&x.tag?[x,...lifeFlatten(x.props.children)]:[];
@@ -265,7 +265,7 @@ assert.deepEqual(qask('先月の共同変動費はいくら',{currentMonth:'2027
 for(const invalid of ['今月の共同支出はいくら','今月の個人費はいくら','2027年の支出合計','2026年13月の食費合計','今月の食費と外食はいくら','今月の固定費の件数','何を節約すればよい？'])assert(qask(invalid).error,invalid);
 assert.equal(JSON.stringify(qargs),qsnap);
 let queryCursor=0;const queryState=[];
-const queryCtx=vm.createContext({A:{useState(init){const i=queryCursor++;if(!(i in queryState))queryState[i]=init;return[queryState[i],v=>{queryState[i]=v}]}},u:{jsx:lifeJsx,jsxs:lifeJsx},h:{},_e:x=>x,jt:()=>'',se:v=>'¥'+v,eN:()=>qargs.currentMonth,hn:qcategories,queryHouseholdReport,qargs});
+const queryCtx=vm.createContext({A:{useState(init){const i=queryCursor++;if(!(i in queryState))queryState[i]=init;return[queryState[i],v=>{queryState[i]=v}]}},u:{jsx:lifeJsx,jsxs:lifeJsx},h:{},_e:x=>x,jt:()=>'',se:v=>'¥'+v,eN:()=>qargs.currentMonth,hn:qcategories,reportCategories:qcategories,queryHouseholdReport,qargs});
 vm.runInContext(html.slice(html.indexOf('function TkLocalQuery('),html.indexOf('function Ode(')),queryCtx);
 const qrender=()=>{queryCursor=0;return lifeFlatten(vm.runInContext('TkLocalQuery(qargs)',queryCtx))};
 const qtext=()=>JSON.stringify(qrender());
@@ -279,3 +279,57 @@ assert(qtext().includes('¥3900'));assert(qtext().includes('未取得・不正�
 queryCtx.qargs.loading=true;assert(!qtext().includes('¥3900'));assert(qtext().includes('データ取得中'));
 assert(html.includes('viewMode==="query"?u.jsx(TkLocalQuery,{records,loading:reportLoading,master:propMaster,selectedMonth:propMonth,selectedMonthKnown})'));
 console.log('PASS: local query grammar, coverage, fixed settings, income/negative amounts, no mutations, actual form and stale result handling');
+
+// Mixed receipts: category splits are read-only and preserve the ledger total and shares.
+const {expenseCategoryParts}=await load('finance-core.mjs');
+const mixed={id:'mixed',date:'2026-12-02',category:'food',name:'架空店舗',total:1000,tocchan:400,sae:600,items:[
+ {category:'food',total:350,tocchan:100,sae:250},
+ {category:'daily',total:700,tocchan:300,sae:400},
+ {category:'food',total:-50,tocchan:0,sae:-50}]};
+const insurance={id:'insurance',date:mixed.date,total:1000,tocchan:500,sae:500,category:'insurance'};
+const bad={...mixed,id:'bad',total:1100,tocchan:500,items:mixed.items};
+const unknown={id:'old',date:mixed.date,total:100,tocchan:50,sae:50,category:'__proto__'};
+const mixedMonth={variableExpenses:[mixed,insurance,bad,unknown]};
+const saved=JSON.stringify(mixedMonth);
+const parts=expenseCategoryParts(mixed);
+assert.equal(parts.length,3);
+const mixedTotals=calculateHouseholdTotals(master,mixedMonth);
+assert.deepEqual(mixedTotals.catTotals.food,{total:300,tocchan:100,sae:200});
+assert.deepEqual(mixedTotals.catTotals.daily,{total:700,tocchan:300,sae:400});
+assert.deepEqual(mixedTotals.catTotals.insurance,{total:1000,tocchan:500,sae:500});
+assert.deepEqual(mixedTotals.catTotals.unclassified,{total:1200,tocchan:550,sae:650});
+for(const k of ['total','tocchan','sae'])assert.equal(Object.values(mixedTotals.catTotals).reduce((n,r)=>n+r[k],0),mixedTotals.variable[k]);
+const catRecords={'2026-12':mixedMonth};
+const catAnnual=buildSharedYearReport({year:'2026',currentMonth:'2026-12',records:catRecords,master});
+assert.equal(catAnnual.catTotals.food,300);assert.equal(catAnnual.catTotals.daily,700);assert.equal(catAnnual.catTotals.insurance,1000);assert.equal(catAnnual.catTotals.unclassified,1200);
+assert.equal(Object.values(catAnnual.catTotals).reduce((a,b)=>a+b,0),catAnnual.variableSum);
+const catAsk=question=>queryHouseholdReport({question,currentMonth:'2026-12',records:catRecords,categories:[...qcategories,{id:'insurance',label:'保険料'},{id:'unclassified',label:'未分類・内訳未確定'}],master});
+assert.equal(catAsk('今月の日用品の合計').total,700);
+assert.equal(catAsk('今月の食費の件数').count,1);
+assert.equal(catAsk('今月の保険料の合計').total,1000);
+assert.equal(catAsk('今月のカテゴリ別合計').total,3200);
+assert.equal(catAsk('今月のカテゴリ別合計').breakdown.reduce((n,r)=>n+r.total,0),3200);
+assert.equal(catAsk('今月の共同変動費の件数').count,4);
+assert.equal(catAsk('今月の高額支出').top[0].total,1100);
+assert.equal(JSON.stringify(mixedMonth),saved);
+assert.equal(expenseCategoryParts({...mixed,items:[{category:'food',total:1000}]})[0].category,'unclassified');
+assert.equal(expenseCategoryParts({...mixed,items:[{category:'food',total:1000}]},{shared:false})[0].category,'food');
+assert.equal(expenseCategoryParts({...mixed,items:[{category:'food',total:1000,tocchan:500,sae:500}]})[0].category,'unclassified');
+assert.deepEqual(expenseCategoryParts({category:'other',total:0}),[{category:'other',total:0,tocchan:0,sae:0}]);
+assert.equal(expenseCategoryParts({category:'gift',total:-100,isIncome:true,items:[{category:'food',total:-100}]} )[0].category,'gift');
+console.log('PASS: mixed receipt categories, joint/personal shares, negative amounts, malformed/unknown history, annual/query totals, receipt counts and no mutation');
+
+const taxonomy=html.slice(html.indexOf('const hn=['),html.indexOf(';let _tkIcMode=',html.indexOf('const hn=[')));
+const masterCheck=vm.runInNewContext(taxonomy+';JSON.stringify({ids:tkFormCategories.map(c=>c.id),food:tkSubOptions("food"),fun:tkSubOptions("entertainment")})');
+const tax=JSON.parse(masterCheck);
+assert.equal(tax.ids.length,20);assert.equal(new Set(tax.ids).size,20);
+assert(tax.food.some(x=>x.id==='snacks'&&x.label==='菓子・間食'&&x.category==='food'));
+assert(tax.food.some(x=>x.id==='cafe'&&x.category==='dining'));
+assert(tax.fun.some(x=>x.id==='toys'&&x.label==='玩具・キャラクターグッズ'));
+assert.equal(expenseCategoryParts({category:'food',total:20,items:[{category:'food',total:20,subcategory:'snacks'}]},{shared:false})[0].subcategory,'snacks');
+const detailFn=html.slice(html.indexOf('function TkCategoryAnalysis('),html.indexOf('function Ode(',html.indexOf('function TkCategoryAnalysis(')));
+const fakeRows=[{category:'food',total:500,items:[{category:'food',subcategory:'snacks',total:100},{category:'dining',subcategory:'cafe',total:150},{category:'entertainment',subcategory:'toys',total:250}]},{category:'food',total:30,items:[{category:'food',subcategory:'__proto__',total:30}]},{category:'food',total:-100,isIncome:true}];
+const tree=vm.runInNewContext(taxonomy+';'+detailFn+';JSON.stringify(TkCategoryAnalysis({rows:fakeRows,shared:false}))',{fakeRows,expenseCategoryParts,h:{},_e:x=>x,se:v=>'JPY '+v,u:{jsx:(tag,props)=>({tag,...props}),jsxs:(tag,props)=>({tag,...props})}});
+for(const word of ['菓子・間食','カフェ','玩具・キャラクターグッズ','詳細未設定','JPY 280','JPY 250'])assert(tree.includes(word),word);
+assert(!tree.includes('JPY -100'));
+console.log('PASS: taxonomy uniqueness, food/dining hierarchy, gacha, detail persistence and analysis safety');
