@@ -1,0 +1,50 @@
+name: RC19 published production byte verification
+on:
+  push:
+    branches: [automation/rc19-production-verify-20261228]
+permissions:
+  contents: read
+concurrency:
+  group: rc19-production-verify
+  cancel-in-progress: false
+jobs:
+  verify-published:
+    if: github.repository_id == '1269955899' && github.ref == 'refs/heads/automation/rc19-production-verify-20261228' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Read-only production public static byte verification
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, time, urllib.request, concurrent.futures
+          origin='https://tdragon-nogardt.github.io/tokuhara-kakeibo/'
+          expected=json.loads(pathlib.Path('rc19-production-manifest.json').read_text())
+          assert len(expected)==24
+          targets=dict(expected)
+          targets['']=expected['index.html']
+          deadline=time.monotonic()+520
+          def check(pair):
+              name,sha=pair
+              try:
+                  request=urllib.request.Request(origin+name+'?rc19-verify='+str(time.time_ns()),headers={'Cache-Control':'no-cache','Accept-Encoding':'identity'})
+                  with urllib.request.urlopen(request,timeout=25) as response:
+                      if response.status!=200 or not response.geturl().startswith(origin): return name,False
+                      data=response.read(8000001)
+                  return name,hashlib.sha256(data).hexdigest()==sha
+              except Exception:
+                  return name,False
+          while time.monotonic()<deadline:
+              with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
+                  results=dict(executor.map(check,targets.items()))
+              remaining=[name or '(root)' for name,ok in results.items() if not ok]
+              if not remaining:
+                  print('PASS: root and all 24 reviewed RC19 published public files')
+                  break
+              print('Waiting for exact published bytes: '+', '.join(remaining),flush=True)
+              time.sleep(15)
+          else:
+              raise SystemExit('RC19 did not reach the exact reviewed hashes before timeout')
+          PY
