@@ -156,6 +156,8 @@ try{
   if(mode==='--insights-only'){
    // Keep October in the same account scope but intentionally leave its balances missing.
    records.set('tokuhara-asset-master-v1',JSON.stringify({...fixture.assets,setupComplete:true,accounts:fixture.assets.accounts.map(a=>({...a,startMonth:'2026-10'}))}));
+   // Synthetic corrupt next-month record: fail closed, never show previous month as new.
+   records.set('tokuhara-month-2027-01-v2',JSON.stringify({variableExpenses:null}));
    for(let i=1;i<=11;i++){
     const m='2026-'+String(i).padStart(2,'0'),oldMaster={...fixture.master,fixedExpenses:fixture.master.fixedExpenses.map(r=>({...r,total:9000,tocchan:4500,sae:4500}))};
     records.set('tokuhara-month-'+m+'-v2',JSON.stringify({...fixture.joint,_masterSnapshot:oldMaster,variableExpenses:[{...fixture.joint.variableExpenses[0],name:'検証用共同費 '+m,date:m+'-01',total:1000,tocchan:500,sae:500,rawAmt:'1000'}]}));
@@ -203,24 +205,51 @@ try{
     await flow.getByText('+¥12,000',{exact:true}).waitFor({state:'visible'});
     await page.getByRole('button',{name:'テーマ切替',exact:true}).first().click();
     await flow.getByText('+¥12,000',{exact:true}).waitFor({state:'visible'});
-    // The app unmounts its report while loading the new month. Confirm the
-    // newly selected month's joint data has arrived, then reopen the asset tab.
-    const reopenAssetMonth=async m=>{
-     await navigate(page,'共同費');await click(page,'💳 変動費');
-     await monthSelect(page).selectOption(m);
-     await visible(page,'検証用共同費 '+m,true);
-     await navigate(page,'レポート');await click(page,'資産');
-     assert.equal(await monthSelect(page).inputValue(),m);
-    };
-    await reopenAssetMonth('2026-11');
+    const tabs=page.getByRole('group',{name:'レポートの種類'});
+    const active=async label=>{assert.equal(await tabs.getByRole('button',{name:label,exact:true}).getAttribute('aria-pressed'),'true');};
+    // Pause the selected month's synthetic GET to exercise the actual loading state.
+    // No old values are allowed to remain visible under the next month's label.
+    let unblock;const gate=new Promise(resolve=>unblock=resolve);
+    const held=url=>url.origin===origin&&url.pathname.endsWith('/tokuhara-month-2026-11-v2.json');
+    const handler=async route=>{await gate;await route.fallback();};
+    await context.route(held,handler);
+    try{
+     await monthSelect(page).selectOption('2026-11');
+     await page.getByRole('status').filter({hasText:'対象月を読み込み中…'}).waitFor({state:'visible'});
+     await active('資産');
+     assert.equal(await flow.count(),0,'old asset report must be unmounted while the new month loads');
+    }finally{unblock();await context.unroute(held,handler);}
     await flow.getByText('当月・前月の残高が未入力または比較できません。',{exact:true}).waitFor({state:'visible'});
+    await active('資産');
     assert.equal(await flow.getByText('+¥12,000',{exact:true}).count(),0);
-    await reopenAssetMonth('2026-10');
+    await monthSelect(page).selectOption('2026-10');
     await flow.getByText('口座構成が変わったため、同一範囲の純資産増減として比較しません。',{exact:true}).waitFor({state:'visible'});
+    await active('資産');
+    await click(page,'年間');
+    await forecast.getByText('+¥2,519,200',{exact:true}).waitFor({state:'visible'});
+    await monthSelect(page).selectOption('2026-09');
+    await forecast.getByText('+¥2,519,200',{exact:true}).waitFor({state:'visible'});
+    await active('年間');
+    await click(page,'照会');await visible(page,'家計照会');
+    await monthSelect(page).selectOption('2026-12');
+    await visible(page,'家計照会');await active('照会');
+    await page.getByRole('textbox',{name:'家計への質問'}).fill('選択月の食費はいくら？');
+    await click(page,'照会する');await visible(page,'¥3,800',true);
+    await click(page,'月次');
+    await review.getByText('+¥2,800',{exact:true}).first().waitFor({state:'visible'});
+    await monthSelect(page).selectOption('2026-11');
+    await review.getByText('2026-08〜2026-10',{exact:false}).waitFor({state:'visible'});
+    await active('月次');
+    await monthSelect(page).selectOption('2027-01');
+    await page.getByRole('status').filter({hasText:'対象月のデータを読み込めませんでした。'}).waitFor({state:'visible'});
+    assert.equal(await review.count(),0,'invalid selected record must not display stale values');
+    await active('月次');
+    await monthSelect(page).selectOption('2026-12');
+    await review.getByText('+¥2,800',{exact:true}).first().waitFor({state:'visible'});
     assert.equal(writes.length,0,'RC20 insights must be read-only');
     assert.deepEqual(records,before,'RC20 leaves every record unchanged');
     assert.deepEqual(rejected,[]);assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
-    console.log('PASS: RC20 review, forecast, asset flow, theme, month transition, no writes/external requests '+width);
+    console.log('PASS: RC21 all report tabs preserved, RC20 insights, delayed read without stale values, no writes/external requests '+width);
     continue;
    }
    if(mode==='--budget-only'){
@@ -386,5 +415,5 @@ try{
    console.log('PASS: month isolation, reload persistence and network boundaries '+width);
   }finally{await context.close();}
  }
- console.log(mode==='--insights-only'?'PASS: RC20 insights on mobile and desktop, synthetic data only':mode==='--budget-only'?'PASS: budget acceptance on mobile and desktop, synthetic data only':mode==='--yoy-only'?'PASS: year-over-year acceptance on mobile and desktop, synthetic data only':mode==='--annual-only'?'PASS: annual report acceptance on mobile and desktop, synthetic data only':'PASS: whole app acceptance on mobile and desktop, synthetic data only');
+ console.log(mode==='--insights-only'?'PASS: RC21 report navigation and insights on mobile and desktop, synthetic data only':mode==='--budget-only'?'PASS: budget acceptance on mobile and desktop, synthetic data only':mode==='--yoy-only'?'PASS: year-over-year acceptance on mobile and desktop, synthetic data only':mode==='--annual-only'?'PASS: annual report acceptance on mobile and desktop, synthetic data only':'PASS: whole app acceptance on mobile and desktop, synthetic data only');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
