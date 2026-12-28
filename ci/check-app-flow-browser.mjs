@@ -13,7 +13,7 @@ import {syntheticAcceptance} from './synthetic-acceptance.mjs';
 import {publicModules} from './public-files.mjs';
 
 const [root='.',driver,chrome,mode]=process.argv.slice(2);
-assert(mode===undefined||mode==='--annual-only'||mode==='--yoy-only'||mode==='--budget-only');
+assert(mode===undefined||mode==='--annual-only'||mode==='--yoy-only'||mode==='--budget-only'||mode==='--insights-only');
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 let harness=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].find(m=>m[2].includes('function xde(')&&m[2].includes('function TkLocalQuery('))?.[2];
 assert(harness,'Missing bundled app root');
@@ -153,6 +153,14 @@ try{
  for(const width of [412,1366]){
   reset();
   if(mode==='--budget-only')records.set('tokuhara-master-v2',JSON.stringify({...fixture.master,budgets:{food:3000,other:10000,dining:0}}));
+  if(mode==='--insights-only'){
+   for(let i=1;i<=11;i++){
+    const m='2026-'+String(i).padStart(2,'0'),oldMaster={...fixture.master,fixedExpenses:fixture.master.fixedExpenses.map(r=>({...r,total:9000,tocchan:4500,sae:4500}))};
+    records.set('tokuhara-month-'+m+'-v2',JSON.stringify({...fixture.joint,_masterSnapshot:oldMaster,variableExpenses:[{...fixture.joint.variableExpenses[0],date:m+'-01',total:1000,tocchan:500,sae:500,rawAmt:'1000'}]}));
+    records.set('personal_'+m+'_tocchan',JSON.stringify({...fixture.personalA,bonus:0,expenses:fixture.personalA.expenses.map(r=>({...r,date:m+'-03'})),_recurringSnapshot:[]}));
+    records.set('personal_'+m+'_sae',JSON.stringify({...fixture.personalB,_recurringSnapshot:[]}));
+   }
+  }
   if(mode==='--yoy-only'){
    const current='2026-11',prior='2025-11';
    for(const m of [current,prior]){
@@ -178,6 +186,30 @@ try{
    await page.goto(origin);
    await monthSelect(page).waitFor({state:'visible'});assert.equal(await monthSelect(page).inputValue(),fixture.month);
    await visible(page,'家族全体の収支');await visible(page,'¥230,000',true);await visible(page,'¥15,300',true);await visible(page,'¥214,700',true);
+   if(mode==='--insights-only'){
+    const before=new Map(records);
+    await navigate(page,'レポート');await click(page,'月次');
+    const review=page.getByRole('region',{name:'支出の見直し候補'});
+    await review.getByText('+¥2,800',{exact:true}).first().waitFor({state:'visible'});
+    await review.getByText('+¥12,000/年',{exact:false}).waitFor({state:'visible'});
+    await review.getByText('2026-09〜2026-11・4か月とも19日まで',{exact:false}).waitFor({state:'visible'});
+    await click(page,'年間');const forecast=page.getByRole('region',{name:'年間収支の着地予測'});
+    await forecast.getByText('+¥2,519,200',{exact:true}).waitFor({state:'visible'});
+    await forecast.getByText('当月は登録済み給与・賞与',{exact:false}).waitFor({state:'visible'});
+    await click(page,'資産');const flow=page.getByRole('region',{name:'家計収支と純資産増減'});
+    await flow.getByText('+¥214,700',{exact:true}).waitFor({state:'visible'});
+    await flow.getByText('+¥12,000',{exact:true}).waitFor({state:'visible'});
+    await page.getByRole('button',{name:'テーマ切替',exact:true}).first().click();
+    await flow.getByText('+¥12,000',{exact:true}).waitFor({state:'visible'});
+    await monthSelect(page).selectOption('2026-11');
+    await flow.getByText('当月・前月の残高が未入力または比較できません。',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await flow.getByText('+¥12,000',{exact:true}).count(),0);
+    assert.equal(writes.length,0,'RC20 insights must be read-only');
+    assert.deepEqual(records,before,'RC20 leaves every record unchanged');
+    assert.deepEqual(rejected,[]);assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
+    console.log('PASS: RC20 review, forecast, asset flow, theme, month transition, no writes/external requests '+width);
+    continue;
+   }
    if(mode==='--budget-only'){
     await navigate(page,'共同費');
     await click(page,'💳 変動費');
@@ -341,5 +373,5 @@ try{
    console.log('PASS: month isolation, reload persistence and network boundaries '+width);
   }finally{await context.close();}
  }
- console.log(mode==='--budget-only'?'PASS: budget acceptance on mobile and desktop, synthetic data only':mode==='--yoy-only'?'PASS: year-over-year acceptance on mobile and desktop, synthetic data only':mode==='--annual-only'?'PASS: annual report acceptance on mobile and desktop, synthetic data only':'PASS: whole app acceptance on mobile and desktop, synthetic data only');
+ console.log(mode==='--insights-only'?'PASS: RC20 insights on mobile and desktop, synthetic data only':mode==='--budget-only'?'PASS: budget acceptance on mobile and desktop, synthetic data only':mode==='--yoy-only'?'PASS: year-over-year acceptance on mobile and desktop, synthetic data only':mode==='--annual-only'?'PASS: annual report acceptance on mobile and desktop, synthetic data only':'PASS: whole app acceptance on mobile and desktop, synthetic data only');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

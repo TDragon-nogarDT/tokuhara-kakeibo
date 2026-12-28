@@ -132,3 +132,63 @@ assert.equal(buildSharedBudgetReport({...budgetInput,master:{budgets:{food:0}}})
 assert.equal(buildSharedBudgetReport({...budgetInput,data:{variableExpenses:[]}}).ordinary,0);
 assert.equal(JSON.stringify(budgetInput),budgetBefore);
 console.log('PASS: monthly budget scope, split items, deductions/refunds, excluded income and special expenses, unclassified, separate food/dining, past snapshot, future/missing/invalid records, no mutation');
+
+// RC20: read-only reviews share the legacy categories; missing periods are not zero.
+const {previousReportMonths,buildSharedExpenseReview,buildHouseholdYearForecast,buildHouseholdAssetFlow}=await import(pathToFileURL(path.resolve(root,'finance-core.mjs')).href);
+const {analyzeAssetChanges}=await import(pathToFileURL(path.resolve(root,'asset-phase2b.mjs')).href);
+assert.deepEqual(previousReportMonths('2027-02'),['2026-11','2026-12','2027-01']);
+const rvMonths=['2026-09','2026-10','2026-11','2026-12'];
+const sharedRow=(month,total,day=1,flags={})=>({total,date:month+'-'+String(day).padStart(2,'0'),category:'food',...flags});
+const rvRecords=Object.fromEntries(rvMonths.map((month,i)=>[month,{_masterSnapshot:{fixedExpenses:[{id:'fixed',name:'通信',total:1000}],subscriptions:[]},variableExpenses:[sharedRow(month,100,1,{category:i%2?'dining':'food'}),sharedRow(month,200,2),sharedRow(month,5000,25),sharedRow(month,2000,1,{special:true}),sharedRow(month,-1000,1,{isIncome:true})]}]));
+rvRecords['2026-12'].variableExpenses.push(sharedRow('2026-12',60,2),sharedRow('2026-12',-30,1));
+const rvInput={month:'2026-12',today:'2026-12-19',records:rvRecords,master:{fixedExpenses:[{id:'fixed',name:'通信',total:1200}],subscriptions:[{id:'s',name:'サブスク',total:50}]},selectedMonthKnown:true};
+const rvFrozen=JSON.stringify(rvInput),rv=buildSharedExpenseReview(rvInput);
+assert.equal(rv.status,'ready');assert.equal(rv.variable.throughDay,19);assert.deepEqual(rv.variable.baseline,rvMonths.slice(0,3));
+assert.deepEqual(rv.variable.categories,[{category:'food',actual:330,baselineTotal:900,average:300,delta:30}]);
+assert.equal(rv.fixed.totalDelta,250);assert.equal(rv.fixed.increases.find(r=>r.id==='fixed').annualizedIncrease,2400);
+assert.equal(rv.fixed.increases.find(r=>r.id==='s').annualizedIncrease,600);
+assert.equal(buildSharedExpenseReview({...rvInput,today:'2026-12-31'}).variable.throughDay,30);
+assert.equal(buildSharedExpenseReview({...rvInput,records:{...rvRecords,'2026-10':null}}).status,'missing');
+assert.equal(buildSharedExpenseReview({...rvInput,records:{...rvRecords,'2026-10':{variableExpenses:[sharedRow('2026-11',100)]}}}).status,'missing');
+assert.equal(buildSharedExpenseReview({...rvInput,records:{...rvRecords,'2026-10':{variableExpenses:[]}}}).status,'ready');
+assert.equal(buildSharedExpenseReview({...rvInput,selectedMonthKnown:false}).status,'unavailable');
+assert.equal(buildSharedExpenseReview({...rvInput,month:'2027-01'}).variable,null);
+assert.equal(JSON.stringify(rvInput),rvFrozen);
+console.log('PASS: RC20 shared review, equal-day window, historical grouping, excluded special/income, deductions, missing versus zero, fixed increases and no mutation');
+
+const fcMonth=(month,{salary=220000,bonus=0,fixed=10000,ordinary=40000,special=0,other=0}={})=>{
+ const spending=fixed+ordinary+special-other,income=salary+bonus;
+ return {month,salary,bonus,income,netSpending:spending,net:income-spending,breakdown:{jointFixed:fixed,subscriptions:0,tocchanRecurring:0,saeRecurring:0,ordinaryVariable:ordinary,specialVariable:special,otherIncome:other}};
+};
+const fcPrior={months:['2026-10','2026-11','2026-12'].map(m=>fcMonth(m,{bonus:50000,special:10000,other:500}))};
+const fcCurrent=fcMonth('2027-01',{salary:210000,bonus:20000,fixed:12000,ordinary:50000,special:3000,other:1000});
+const fcInput={year:'2027',currentMonth:'2027-01',overview:{months:[fcCurrent]},previousOverview:fcPrior};
+const fcFrozen=JSON.stringify(fcInput),fc=buildHouseholdYearForecast(fcInput);
+assert.equal(fc.status,'ready');assert.deepEqual(fc.baseline,['2026-10','2026-11','2026-12']);
+assert.equal(fc.actual.net,0);assert.equal(fc.projections.length,12);assert.equal(fc.currentIncluded,true);
+assert.equal(fc.projections[0].income,230000);assert.equal(fc.projections[0].spending,64000);
+assert.equal(fc.projections[1].net,170000);assert.equal(fc.yearEnd,166000+11*170000);
+const closedFc=buildHouseholdYearForecast({...fcInput,closedMonths:['2027-01']});
+assert.equal(closedFc.actual.net,fcCurrent.net);assert.equal(closedFc.projections.length,11);assert.equal(closedFc.yearEnd,closedFc.actual.net+closedFc.projected);
+const incompleteFc=buildHouseholdYearForecast({...fcInput,overview:{months:[{month:'2027-01',reason:'不足'}]}});
+assert.equal(incompleteFc.currentIncluded,false);assert.equal(incompleteFc.yearEnd,12*170000);
+assert.equal(buildHouseholdYearForecast({...fcInput,previousOverview:{months:fcPrior.months.slice(1)}}).status,'missing');
+assert.equal(buildHouseholdYearForecast({...fcInput,currentMonth:'2027-04'}).status,'missing');
+assert.equal(buildHouseholdYearForecast({...fcInput,year:'2026'}).status,'unavailable');
+const fullMonths=Array.from({length:12},(_,i)=>fcMonth('2027-'+String(i+1).padStart(2,'0')));
+const full=buildHouseholdYearForecast({year:'2027',currentMonth:'2027-12',overview:{months:fullMonths},closedMonths:['2027-12']});
+assert.equal(full.status,'complete');assert.equal(full.yearEnd,12*170000);assert.equal(full.projected,0);
+assert.equal(JSON.stringify(fcInput),fcFrozen);
+console.log('PASS: RC20 year forecast, cross-year baseline, actual/projection partition, closed current, incomplete current, bonus/special exclusions, missing months and no mutation');
+
+const af=analyzeAssetChanges(f.assets,f.snapshots,f.month,{todayMonth:f.month});
+const household=annual.months.find(r=>r.month===f.month);
+const flowInput={month:f.month,currentMonth:f.month,householdMonth:household,assetAnalysis:af,closed:false};
+const flowBefore=JSON.stringify(flowInput),flow=buildHouseholdAssetFlow(flowInput);
+assert.deepEqual(flow,{status:'ready',cash:214700,asset:12000,scopeChanged:false,closed:false,current:true});
+assert.equal(buildHouseholdAssetFlow({...flowInput,householdMonth:null}).cash,null);
+assert.equal(buildHouseholdAssetFlow({...flowInput,assetAnalysis:{...af,scope:{changed:true}}}).asset,null);
+assert.equal(buildHouseholdAssetFlow({...flowInput,assetAnalysis:{...af,previous:{complete:false}}}).asset,null);
+assert.equal(buildHouseholdAssetFlow({...flowInput,month:'2027-01'}).status,'future');
+assert.equal(JSON.stringify(flowInput),flowBefore);
+console.log('PASS: RC20 household/asset side-by-side, missing and changed account scope, current period and no mutation');
