@@ -6,9 +6,9 @@ import {pathToFileURL} from 'node:url';
 const root=process.argv[2]||'.';
 const {readCloudState,readHouseholdRecord}=await import(pathToFileURL(path.resolve(root,'cloud-read.mjs')).href);
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
-assert.equal(html.split('import { readCloudState, readHouseholdRecord } from "./cloud-read.mjs";').length,2);
+assert.equal(html.split('import { readCloudState, readHouseholdRecord, parseHouseholdMaster, readInBatches } from "./cloud-read.mjs";').length,2);
 assert(html.includes('function tkCloudGetState(key){return readCloudState(key,'));
-assert(html.includes('function Dt(key){return readHouseholdRecord(key,'));
+assert(html.includes('function Dt(key){const report=arguments[1]?.report===true;return readHouseholdRecord(key,'));
 function rest({offline=false,token='synthetic-id',app='synthetic-app',etag='synthetic-etag',status=200,raw='value',switchAt=null,failBody=false,epoch=7,after=epoch,epochStatus=200}={}){
  const trace=[],wire=[];let uid='A',epochs=0;
  const deps={
