@@ -154,6 +154,8 @@ try{
   reset();
   if(mode==='--budget-only')records.set('tokuhara-master-v2',JSON.stringify({...fixture.master,budgets:{food:3000,other:10000,dining:0}}));
   if(mode==='--insights-only'){
+   // Keep October in the same account scope but intentionally leave its balances missing.
+   records.set('tokuhara-asset-master-v1',JSON.stringify({...fixture.assets,setupComplete:true,accounts:fixture.assets.accounts.map(a=>({...a,startMonth:'2026-10'}))}));
    for(let i=1;i<=11;i++){
     const m='2026-'+String(i).padStart(2,'0'),oldMaster={...fixture.master,fixedExpenses:fixture.master.fixedExpenses.map(r=>({...r,total:9000,tocchan:4500,sae:4500}))};
     records.set('tokuhara-month-'+m+'-v2',JSON.stringify({...fixture.joint,_masterSnapshot:oldMaster,variableExpenses:[{...fixture.joint.variableExpenses[0],date:m+'-01',total:1000,tocchan:500,sae:500,rawAmt:'1000'}]}));
@@ -204,6 +206,8 @@ try{
     await monthSelect(page).selectOption('2026-11');
     await flow.getByText('当月・前月の残高が未入力または比較できません。',{exact:true}).waitFor({state:'visible'});
     assert.equal(await flow.getByText('+¥12,000',{exact:true}).count(),0);
+    await monthSelect(page).selectOption('2026-10');
+    await flow.getByText('口座構成が変わったため、同一範囲の純資産増減として比較しません。',{exact:true}).waitFor({state:'visible'});
     assert.equal(writes.length,0,'RC20 insights must be read-only');
     assert.deepEqual(records,before,'RC20 leaves every record unchanged');
     assert.deepEqual(rejected,[]);assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
