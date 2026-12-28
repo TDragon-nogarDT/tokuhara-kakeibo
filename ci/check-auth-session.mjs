@@ -36,6 +36,11 @@ const normal=setup();assert.equal(normal.observe(),true);assert.equal(normal.obs
 assert.equal((await normal.run('Dt("key")')).value,'synthetic-A');
 assert.equal(normal.run('tkCloudBaselines.get("A:key")'),'synthetic-A');
 assert.equal(normal.storage.get('fb2_A_key'),'synthetic-A');
+normal.run('tkSetWriteBaseline("key","editable-baseline")');
+normal.storage.set('fb2_A_key','editable-cache');
+assert.equal((await normal.run('Dt("key",{report:true})')).value,'synthetic-A');
+assert.equal(normal.run('tkCloudBaselines.get("A:key")'),'editable-baseline');
+assert.equal(normal.storage.get('fb2_A_key'),'editable-cache');
 const offline=setup({offline:true,readFailure:true});offline.observe();
 assert.equal((await offline.run('Dt("key")')).value,'cached-A');
 const noAuth=setup();noAuth.setUser(null);noAuth.observe();

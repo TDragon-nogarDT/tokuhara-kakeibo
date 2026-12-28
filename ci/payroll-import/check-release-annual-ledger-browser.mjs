@@ -14,7 +14,7 @@ try{
  let script=fs.readFileSync(path.join(candidate,'ci/check-app-flow-browser.mjs'),'utf8');
  const replace=(a,b)=>{assert.equal(script.split(a).length,2,'Review staging annual test anchor: '+a.slice(0,100));script=script.replace(a,()=>b);};
  const version=fs.readFileSync(path.join(stage,'index.html'),'utf8').match(/window\.APP_VERSION="([^"]+)"/)?.[1];
- assert(/^v\d{4}\.\d{2}\.\d{2}\.(?:PAYROLL-PDF-RC\d+|CATEGORY-AI-RC16|ANNUAL-ANALYSIS-RC17|ANNUAL-COMPARE-RC18|BUDGET-ANALYSIS-RC19|HOUSEHOLD-INSIGHTS-RC20|REPORT-NAV-RC21|MONTH-CLOSE-SNAPSHOT-RC22)-STAGING$/.test(version||''),'Review staging version');
+ assert(/^v\d{4}\.\d{2}\.\d{2}\.(?:PAYROLL-PDF-RC\d+|CATEGORY-AI-RC16|ANNUAL-ANALYSIS-RC17|ANNUAL-COMPARE-RC18|BUDGET-ANALYSIS-RC19|HOUSEHOLD-INSIGHTS-RC20|REPORT-NAV-RC21|MONTH-CLOSE-SNAPSHOT-RC22|READ-SAFETY-PERF-RC23)-STAGING$/.test(version||''),'Review staging version');
  replace('window.APP_VERSION="synthetic-whole-app";','window.APP_VERSION='+JSON.stringify(version)+';');
  replace("server.listen(0,'127.0.0.1',resolve)","server.listen(8787,'127.0.0.1',resolve)");
  replace("![monthKey,'tokuhara-last-update-v1','tokuhara-locked-v1'].includes(key)", "!key.startsWith('tokuhara-payroll-annual-ledger-2026-tocchan-r')");

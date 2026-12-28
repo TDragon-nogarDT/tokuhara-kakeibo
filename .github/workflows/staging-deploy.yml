@@ -29,26 +29,26 @@ jobs:
         with:
           node-version: '24'
       # Pin the source that passed the PR regression gate; verify stage tree differs only by this workflow.
-      - name: Checkout pinned RC22 reviewed source
+      - name: Checkout pinned RC23 reviewed source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: 9636cb849fffc7299b3d79c42d6d757e13d3bfcd
+          ref: 6d383cfa86b4e5b6a4adf83ca95a48797e749c54
           path: reviewed-source
           persist-credentials: false
-      - name: Verify exact reviewed RC22 candidate (no cloud credentials)
+      - name: Verify exact reviewed RC23 candidate (no cloud credentials)
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C reviewed-source rev-parse HEAD)" = '9636cb849fffc7299b3d79c42d6d757e13d3bfcd'
+          test "$(git -C reviewed-source rev-parse HEAD)" = '6d383cfa86b4e5b6a4adf83ca95a48797e749c54'
           git ls-tree -r HEAD | grep -vF $'\t.github/workflows/staging-deploy.yml' > "$RUNNER_TEMP/staging-tree.txt"
           git -C reviewed-source ls-tree -r HEAD > "$RUNNER_TEMP/reviewed-tree.txt"
           cmp "$RUNNER_TEMP/staging-tree.txt" "$RUNNER_TEMP/reviewed-tree.txt"
           node reviewed-source/ci/check-expense-save-guard.mjs reviewed-source
           node reviewed-source/ci/check-release-suite.mjs source reviewed-source
           node reviewed-source/ci/check-staging-release.mjs
-          npm install --prefix "$RUNNER_TEMP/rc22-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
+          npm install --prefix "$RUNNER_TEMP/rc23-browser" --ignore-scripts --no-audit --no-fund playwright-core@1.57.0
           CHROME="$(command -v google-chrome || command -v chromium)"
-          bash reviewed-source/ci/payroll-import/run-isolated-tests.sh "$RUNNER_TEMP/rc22-browser/node_modules/playwright-core/index.mjs" "$CHROME"
+          bash reviewed-source/ci/payroll-import/run-isolated-tests.sh "$RUNNER_TEMP/rc23-browser/node_modules/playwright-core/index.mjs" "$CHROME"
       - name: Recover verified public staging client configuration
         run: |
           set -euo pipefail
@@ -76,11 +76,11 @@ jobs:
           node "$candidate/ci/check-release-suite.mjs" staging "$RUNNER_TEMP/staging-build/public"
           node "$candidate/ci/check-expense-save-guard.mjs" "$RUNNER_TEMP/staging-build/public"
           CHROME="$(command -v google-chrome || command -v chromium)"
-          node "$candidate/ci/check-expense-layout-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc22-browser/node_modules/playwright-core/index.mjs" "$CHROME"
-          node "$candidate/ci/check-app-flow-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc22-browser/node_modules/playwright-core/index.mjs" "$CHROME" --annual-only
-          node "$candidate/ci/check-app-flow-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc22-browser/node_modules/playwright-core/index.mjs" "$CHROME" --yoy-only
-          node "$candidate/ci/check-app-flow-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc22-browser/node_modules/playwright-core/index.mjs" "$CHROME" --budget-only
-          node "$candidate/ci/payroll-import/check-guarded-app-browser.mjs" "$candidate" "$RUNNER_TEMP/rc22-browser/node_modules/playwright-core/index.mjs" "$CHROME" "$RUNNER_TEMP/staging-build/public"
+          node "$candidate/ci/check-expense-layout-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc23-browser/node_modules/playwright-core/index.mjs" "$CHROME"
+          node "$candidate/ci/check-app-flow-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc23-browser/node_modules/playwright-core/index.mjs" "$CHROME" --annual-only
+          node "$candidate/ci/check-app-flow-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc23-browser/node_modules/playwright-core/index.mjs" "$CHROME" --yoy-only
+          node "$candidate/ci/check-app-flow-browser.mjs" "$RUNNER_TEMP/staging-build/public" "$RUNNER_TEMP/rc23-browser/node_modules/playwright-core/index.mjs" "$CHROME" --budget-only
+          node "$candidate/ci/payroll-import/check-guarded-app-browser.mjs" "$candidate" "$RUNNER_TEMP/rc23-browser/node_modules/playwright-core/index.mjs" "$CHROME" "$RUNNER_TEMP/staging-build/public"
           node "$candidate/ci/staging-release-cli.mjs" manifest "$RUNNER_TEMP/staging-build" "$RUNNER_TEMP/staging-manifest.json" "$GITHUB_SHA"
           # Reproduce the exact staged bytes independently before any authentication.
           STAGING_CLIENT_CONFIG="$(cat "$RUNNER_TEMP/staging-client.json")" node "$candidate/ci/build-staging.mjs" "$candidate" "$RUNNER_TEMP/staging-rebuild"
@@ -95,8 +95,8 @@ jobs:
           for name, digest in manifest['files'].items():
               if name not in ('index.html','sw.js'):
                   assert hashlib.sha256((source/name).read_bytes()).hexdigest() == digest, name
-          assert 'window.APP_VERSION="v2026.12.28.MONTH-CLOSE-SNAPSHOT-RC22-STAGING"' in (root/'staging-build'/'public'/'index.html').read_text()
-          print('PASS: 24 SHA-256 digests reproduced; 22 unchanged-by-build files match pinned reviewed source and staging version is RC22')
+          assert 'window.APP_VERSION="v2026.12.28.READ-SAFETY-PERF-RC23-STAGING"' in (root/'staging-build'/'public'/'index.html').read_text()
+          print('PASS: 24 SHA-256 digests reproduced; 22 unchanged-by-build files match pinned reviewed source and staging version is RC23')
           PY
       - name: Install pinned Firebase CLI before authentication
         run: npm install --global --no-audit --no-fund firebase-tools@15.38.1
