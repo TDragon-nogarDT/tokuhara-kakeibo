@@ -211,7 +211,7 @@ try{
     await navigate(page,'レポート');await click(page,'年間');
     await visible(page,'2027年 家族全体の収支');await visible(page,'比較可能 1 / 1 ヶ月');
     const forecast=page.getByRole('region',{name:'年間収支の着地予測'});
-    await forecast.getByText('+¥2,463,400',{exact:true}).waitFor();
+    const projected=forecast.getByText('+¥2,463,400',{exact:true});await projected.first().waitFor();assert.equal(await projected.count(),2,'January has zero elapsed months: year-end and projected totals agree');
     await forecast.getByText('2026-10〜2026-12',{exact:false}).waitFor();
     await click(page,'前年比を表示');await visible(page,'比較対象 0 / 0 ヶ月',true);
     await click(page,'資産');const flow=page.getByRole('region',{name:'家計収支と純資産増減'});
