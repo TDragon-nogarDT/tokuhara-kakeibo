@@ -28,8 +28,8 @@ for(const bad of ['throw','missing','malformed']){
  const t=setup({bad,initMissing:true});await t.run('Gu()');assert.equal(t.ctx.masterError,month);assert.equal(t.ctx.D,null);assert.equal(t.ctx.tkMasterProof.current,null);assert.equal(t.writes(),0);
 }
 const offline=setup({offline:true,initMissing:true});await offline.run('Gu()');assert(offline.ctx.D);assert.equal(offline.ctx.tkMasterProof.current,null);assert.equal(offline.writes(),0);
-const t=setup({bad:'history'});await t.run('Gu()');assert.equal(t.ctx.tkMasterProof.current.raw,raw);assert.equal(t.peak(),3);assert.equal(t.reads.length,3);
-await t.run('fN()');assert.equal(t.reads.length,14);assert.equal(t.peak(),4);assert.equal(t.ctx.recorded['2026-06'],undefined);assert.deepEqual(Array.from(t.ctx.errors),['2026-06']);assert.equal(t.writes(),0);assert(t.reads.slice(3).every(([k,opts])=>opts.report&&k!==month));
+const t=setup({bad:'history'});await t.run('Gu()');assert.equal(t.ctx.tkMasterProof.current.raw,raw);assert.equal(t.peak(),2);assert.equal(t.reads.length,2);assert(!t.reads.some(([key])=>key==="tokuhara-init-v2"));
+await t.run('fN()');assert.equal(t.reads.length,13);assert.equal(t.peak(),4);assert.equal(t.ctx.recorded['2026-06'],undefined);assert.deepEqual(Array.from(t.ctx.errors),['2026-06']);assert.equal(t.writes(),0);assert(t.reads.slice(2).every(([k,opts])=>opts.report&&k!==month));
 assert(html.includes('tkSetWriteBaseline:report?()=>{}:tkSetWriteBaseline'));
 assert(html.includes('writeCache:report?()=>{}:'));
 assert(html.includes('tkAssertMaster();\n    const next={...F,_masterSnapshot:'));
@@ -40,4 +40,4 @@ let started=0;const cancelled=await readInBatches(Array.from({length:10}),4,asyn
 const list=Array.from({length:25},(_,i)=>i),delay=()=>new Promise(r=>setTimeout(r,15));
 const begin=performance.now();for(const item of list)await delay(item);const serial=performance.now()-begin;
 const parallelBegin=performance.now();await readInBatches(list,4,delay);const parallel=performance.now()-parallelBegin;
-console.log('PASS: master failure/cache-only refuses financial writes; 3 parallel initial reads; history errors excluded, selected read reused; cancellation; synthetic 25 reads: '+Math.round(serial)+' ms serial / '+Math.round(parallel)+' ms bounded');
+console.log('PASS: master failure/cache-only refuses financial writes; 2 parallel initial reads, no empty legacy initialization; history errors excluded, selected read reused; cancellation; synthetic 25 reads: '+Math.round(serial)+' ms serial / '+Math.round(parallel)+' ms bounded');
