@@ -11,7 +11,7 @@ export function createOneSyncRuntime({getProjectId,requireSession,getSnapshot,wi
  const isActive=()=>doc.visibilityState==='visible';
  const available=()=>!!(win.isSecureContext&&win.crypto?.subtle&&win.indexedDB&&typeof win.showDirectoryPicker==='function');
  const controller=()=>controllerFactory({getScope,isActive,assertSession:scope=>{if(getScope()!==scope)throw Error('SESSION_CHANGED')},getSnapshot});
- let busy=null,started=false,timer=null,epoch=0,notice=null;
+ let busy=null,started=false,timer=null,epoch=0,notice=null,integrity=null;
  const listeners=new Set();
  const supported=()=>available()&&isActive()&&!!getScope();
  // In-memory text only. Never leak an old account's result to the new one.
@@ -24,6 +24,7 @@ export function createOneSyncRuntime({getProjectId,requireSession,getSnapshot,wi
  const subscribeHealth=listener=>{listeners.add(listener);return()=>listeners.delete(listener)};
  const tick=()=>{
   const scope=getScope();
+  if(!scope||integrity&&integrity.scope!==scope)integrity=null;
   if(!available()||!isActive()||!scope){publish(null,null);return Promise.resolve({status:'not-ready'})}
   if(notice&&notice.scope!==scope)publish(null,null);
   if(busy)return busy;
@@ -34,7 +35,7 @@ export function createOneSyncRuntime({getProjectId,requireSession,getSnapshot,wi
    const c=controller();let status=await c.status();
    if(!live())return result;
    const online=win.navigator.onLine!==false;
-   if(!status.enabled){report(null);return online?{status:status.configured?'disabled':'setup-required'}:result}
+   if(!status.enabled){integrity=null;report(null);return online?{status:status.configured?'disabled':'setup-required'}:result}
    if(online&&status.jobStatus==='not-attempted'){
     try{result=await c.runIfDue({enabled:true})}catch{result={status:'unavailable'}}
     if(!live())return result;
@@ -44,7 +45,23 @@ export function createOneSyncRuntime({getProjectId,requireSession,getSnapshot,wi
    if(!status.configured||!status.enabled){report(null);return result}
    // A verified record for today's JST slot needs no more saving. Reopening Chrome
    // may reset a folder grant to 'prompt'; that does not undo the recorded save.
-   if(todayVerified(status)){report(null);return result}
+   if(todayVerified(status)){
+    // One exact encrypted file, once per document/account/JST generation. A new
+    // verified write already checked the file; never read it again in that tick.
+    if(status.jobStatus==='local-verified'&&status.mode==='folder'&&status.lastVerifiedMethod!=='download'&&typeof c.verifyLatest==='function'){
+     if(result.status==='local-verified')integrity={scope,slot:status.slot,status:'matched'};
+     if(integrity?.scope!==scope||integrity?.slot!==status.slot){
+      let checked;try{checked=await c.verifyLatest({automatic:true,expectedSlot:status.slot})}catch{checked={status:'unavailable',slot:status.slot}}
+      if(!live())return result;
+      // Check that the journal still describes the same active generation.
+      const current=await c.status();if(!live())return result;
+      if(!current.enabled||current.mode!=='folder'||!todayVerified(current)||current.slot!==status.slot||current.jobStatus!=='local-verified'){integrity=null;report(null);return result}
+      integrity={scope,slot:status.slot,status:checked?.slot===status.slot?checked.status:'unavailable'};
+     }
+     report(integrityMessage(integrity?.status));return result;
+    }
+    report(null);return result;
+   }
    if(status.mode==='download'){
     let message=backupHealthMessage(status,null);
     if(!message&&status.jobStatus==='not-attempted')message=win.navigator.onLine===false?'オフラインのため本日の自動ダウンロードを待機しています。':'本日のダウンロード要求を確認できません。';
@@ -69,36 +86,46 @@ export function createOneSyncRuntime({getProjectId,requireSession,getSnapshot,wi
   if(!scope||!available())return {status:'not-ready'};
   if(pending)await pending;
   if(revision!==epoch||getScope()!==scope||!isActive())return {status:'not-ready'};
+  // Explicit permission grant permits one new inspection without a timer retry.
+  if(integrity?.scope===scope&&integrity.status==='permission-required')integrity=null;
   return tick();
  };
+ const recordManualCheck=async(scope,checked)=>{
+  const revision=epoch,pending=busy;
+  if(pending)await pending;
+  if(revision!==epoch||!scope||getScope()!==scope||!isActive()||!checked?.slot)return;
+  if(integrity?.scope===scope&&integrity.slot===checked.slot){integrity={scope,slot:checked.slot,status:checked.status};await tick();}
+ };
  // The interval is the existing once-per-minute scheduler. UI subscribers do not initiate writes.
- return {getScope,available,supported,controller,tick,refreshAfterPermission,getHealth,subscribeHealth,start(){
+ return {getScope,available,supported,controller,tick,refreshAfterPermission,recordManualCheck,getHealth,subscribeHealth,start(){
   if(started)return;started=true;
   doc.addEventListener('visibilitychange',tick);win.addEventListener('online',tick);win.addEventListener('offline',tick);
   timer=win.setInterval(tick,60_000);void tick();
- },stop(){if(!started)return;started=false;epoch++;doc.removeEventListener('visibilitychange',tick);win.removeEventListener('online',tick);win.removeEventListener('offline',tick);win.clearInterval(timer);publish(null,null)}};
+ },stop(){if(!started)return;started=false;epoch++;integrity=null;doc.removeEventListener('visibilitychange',tick);win.removeEventListener('online',tick);win.removeEventListener('offline',tick);win.clearInterval(timer);publish(null,null)}};
 }
 
 const statusNames={'not-attempted':'本日未保存','claimed':'実行中または中断・要確認','local-verified':'本日の端末保存・復号照合済み','download-requested':'本日のダウンロード要求済み（保存未確認）','download-verified':'本日の選択ファイル・復号照合済み','review':'要確認（本日は自動再試行しません）'};
 const historyNames={'not-attempted':'保存記録なし','claimed':'実行中または中断','local-verified':'端末保存・照合済みの記録','download-requested':'ダウンロード要求のみ（未照合）','download-verified':'選択ファイル・照合済みの記録','review':'要確認'};
+const integrityMessage=status=>status==='missing'?'本日の照合済み暗号化ファイルが端末に見つかりません。OneSync・保存先を確認してください。自動再作成はしません。':status==='mismatch'?'本日の端末ファイルが保存時の記録と一致しません。上書きせず保存先を確認してください。':null;
 const todayVerified=status=>['local-verified','download-verified'].includes(status?.jobStatus)&&typeof status.slot==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(status.slot)&&status.lastVerifiedSlot===status.slot;
 export function backupHealthMessage(status,access){
  if(!status?.configured||!status.enabled)return null;
  if(status.jobStatus==='review')return '本日の保存処理は要確認です。自動再試行しません。OneSyncと保存先を確認してください。';
  if(status.jobStatus==='claimed')return '保存処理が実行中、または中断されています。状態を確認してください。';
  if(todayVerified(status))return null;
+ const last=status.lastVerifiedSlot;
+ const days=last?(Date.parse(status.slot)-Date.parse(last))/86400000:null;
+ if(last&&!Number.isFinite(days))return '保存記録の日付を確認できません。';
+ if(days!==null&&days<0)return '端末の日付設定を確認してください。保存記録の日付が未来です。';
  if(status.mode==='download'){
-  if(!status.lastVerifiedSlot||Date.parse(status.slot)-Date.parse(status.lastVerifiedSlot)>=7*86400000)return 'バックアップの保存・転送を確認し、OneDrive設定でファイルを照合してください。';
+  if(!last||days>=7)return 'バックアップの保存・転送を確認し、OneDrive設定でファイルを照合してください。';
   if(status.jobStatus==='download-requested')return null;
   return null;
  }
  if(access?.permission==='unknown')return 'フォルダの権限状態を確認できません。';
  if(access?.permission==='prompt')return '本日の自動保存はフォルダのアクセス許可待ちです。';
  if(access&&access.permission!=='granted')return 'フォルダ権限がないため、自動保存を実行できません。';
- const last=status.lastVerifiedSlot;
  if(!last)return '端末保存・照合済みの記録がまだありません。';
- const days=(Date.parse(status.slot)-Date.parse(last))/86400000;
- if(days<0)return '端末の日付設定を確認してください。保存記録の日付が未来です。';
  if(days>=2)return '前回の端末保存から、日付上 '+days+' 日経過しています。保存状況を確認してください。';
  return null;
 }
@@ -218,11 +245,11 @@ export function createOneSyncPanel(React,runtime){
     e('small',null,'この端末・ブラウザ・アカウントの照合済み記録だけを集計します。ダウンロード要求のみは保管世代に数えません。ファイルの現存やOneDrive到達は未照合です。記録がない日には未設定・未起動の日も含まれます。ファイルの削除は行いません。'),
     !isDownload&&status.lastVerifiedMethod!=='download'&&status.lastVerifiedSlot&&btn('最新の端末保存ファイルを照合',act(async()=>{
      setFileCheck(null);const c=runtime.controller();if(typeof c.verifyLatest!=='function')throw Error('HISTORY_UNAVAILABLE');
-     const report=await c.verifyLatest();await refresh();if(valid())setFileCheck(report);
+     const report=await c.verifyLatest();await refresh();if(valid()){setFileCheck(report);if(typeof runtime.recordManualCheck==='function')await runtime.recordManualCheck(life.current.scope,report);}
     }),access?.permission!=='granted'),
     fileCheck?.slot===status.lastVerifiedSlot&&fileCheck&&e('div',{role:'status','aria-live':'polite'},
      fileCheck.slot,'：',({'matched':'端末ファイルは保存時と一致しています。','missing':'端末に該当ファイルが見つかりません。','mismatch':'端末ファイルが保存時の記録と一致しません。','permission-required':'フォルダ権限を確認してください。','unavailable':'端末ファイルを確認できません。'})[fileCheck.status]||'照合できません。',' OneDrive到達は未確認です。'),
-    !isDownload&&e('small',null,'ファイル照合は最新の1件だけを読み取り、保存時の暗号化ファイルの照合値と比較します。復元・削除・クラウド照会はしません。')
+    !isDownload&&e('small',null,'自動保存が有効な場合は、当日分の照合済みファイルをアプリ起動後に1回、既存権限で再点検します。権限要求や再作成は行いません。手動の照合も最新1件だけを対象とし、復元・削除・クラウド照会はしません。')
    ),
    canRestore&&e('section',{style:section},
     e('strong',null,'暗号化バックアップから復元'),
