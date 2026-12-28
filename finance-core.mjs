@@ -466,6 +466,43 @@ export function buildSharedBudgetReport({month,currentMonth,data,master,loaded=t
     exceeded:limited.filter(r=>r.remaining<0).length,categories};
 }
 
+/** Reviewed comparison window: exactly the three preceding calendar months. */
+export function previousReportMonths(month,count=3){
+  if(!reportMonthKey(month)||Number(month.slice(0,4))<2||!Number.isInteger(count)||count<1||count>12)return [];
+  const months=[];for(let i=0;i<count;i++){month=reportPreviousMonth(month);months.unshift(month);}return months;
+}
+
+/** Shared expense review. A candidate is a recorded increase, not a savings
+ * commitment. Current month uses the same elapsed day for all four months.
+ * For cross-version classification, legacy dining is grouped with food. */
+export function buildSharedExpenseReview({month,today,records={},master,selectedMonthKnown=false}){
+  const out={fixed:null,variable:null,status:'unavailable',missing:[]};
+  const currentMonth=typeof today==='string'?today.slice(0,7):'';
+  if(!selectedMonthKnown||!reportMonthKey(month)||!reportMonthKey(currentMonth)||!reportDate(today,currentMonth)||month>currentMonth)return out;
+  const fixed=buildFixedCostReport({master,records,month,currentMonth,selectedMonthKnown});
+  if(fixed?.previous)out.fixed={previousMonth:fixed.previous.month,totalDelta:fixed.delta,
+    increases:fixed.changes.filter(r=>r.delta>0).map(r=>({...r,annualizedIncrease:r.delta*12})),
+    decreases:fixed.changes.filter(r=>r.delta<0)};
+  const baseline=previousReportMonths(month),months=[...baseline,month];
+  if(baseline.length!==3)return out;
+  const rows=months.map(m=>reportRows(records[m]));
+  out.missing=months.filter((m,i)=>!rows[i]||!rows[i].every(r=>reportDate(r.date,m)));
+  if(out.missing.length){out.status='missing';return out;}
+  const throughDay=month===currentMonth?Math.min(Number(today.slice(8)),...months.map(reportDays)):null;
+  const grouped=rows.map(monthRows=>{
+    const map=new Map();
+    for(const row of monthRows){if(row.special||row.isIncome||throughDay!==null&&Number(row.date.slice(8))>throughDay)continue;
+      for(const part of expenseCategoryParts(row)){const id=part.category==='dining'?'food':part.category;map.set(id,(map.get(id)||0)+part.total);}}
+    return map;
+  });
+  const ids=new Set(grouped.flatMap(map=>[...map.keys()]));
+  const categories=[...ids].map(category=>{const baselineTotal=grouped.slice(0,3).reduce((n,map)=>n+(map.get(category)||0),0),actual=grouped[3].get(category)||0,average=baselineTotal/3;
+    return {category,actual,baselineTotal,average,delta:actual-average};}).sort((a,b)=>b.delta-a.delta||a.category.localeCompare(b.category));
+  if(!categories.every(r=>[r.actual,r.baselineTotal,r.average,r.delta].every(Number.isFinite)))return out;
+  const actual=categories.reduce((n,r)=>n+r.actual,0),average=categories.reduce((n,r)=>n+r.average,0);
+  out.variable={baseline,throughDay,actual,average,delta:actual-average,categories};out.status='ready';return out;
+}
+
 /** Annual recorded variable expenses and savings settings. Historic savings are
  * only known when a monthly snapshot exists; live settings are not historical facts.
  */
@@ -912,13 +949,62 @@ export function buildHouseholdYearOverview({year,currentMonth,records={},persona
     const monthly=new Map();
     for(const r of joint.variableExpenses)if(!r.isIncome)addCategory(r,true,monthly);
     for(const p of people)for(const r of personal[p].expenses)if(!r.isIncome)addCategory(r,false,monthly);
-    out.months.push({month,income:summary.income,netSpending:summary.netSpending,net:summary.net,breakdown:b,variableParts:[...monthly.values()]});
+    // Additional read-only components for the forecast; existing totals remain identical.
+    const salary=people.reduce((n,p)=>n+summary.people[p].salary,0),bonus=people.reduce((n,p)=>n+summary.people[p].bonus,0);
+    out.months.push({month,income:summary.income,netSpending:summary.netSpending,net:summary.net,salary,bonus,breakdown:b,variableParts:[...monthly.values()]});
     out.covered++;out.income+=summary.income;out.netSpending+=summary.netSpending;out.net+=summary.net;
     for(const k of keys)out.breakdown[k]+=b[k];
   }
   out.variableParts=[...categories.values()];
   out.balanceRate=out.covered&&out.income>0?out.net/out.income:null;
   return out;
+}
+
+/** Year-end reference forecast. All past calendar months in the year must have
+ * valid records. Three preceding months form the ordinary-month baseline;
+ * current month is counted exactly once, as recorded when closed or projected
+ * when open; no unrecorded bonus/special costs/other receipts are invented. */
+export function buildHouseholdYearForecast({year,currentMonth,overview,previousOverview,closedMonths=[]}={}){
+  const out={status:'unavailable',missing:[]};
+  if(!/^\d{4}$/.test(year)||!reportMonthKey(currentMonth)||year!==currentMonth.slice(0,4))return out;
+  const rows=new Map([...(previousOverview?.months||[]),...(overview?.months||[])].map(m=>[m.month,m]));
+  const fixedKeys=['jointFixed','subscriptions','tocchanRecurring','saeRecurring'];
+  const valid=m=>!!m&&!m.reason&&[m.income,m.netSpending,m.net,m.salary,m.bonus,m.breakdown?.ordinaryVariable,m.breakdown?.specialVariable,m.breakdown?.otherIncome,...fixedKeys.map(k=>m.breakdown?.[k])].every(Number.isFinite)&&Math.abs(m.income-m.salary-m.bonus)<1e-7&&Math.abs(m.income-m.netSpending-m.net)<1e-7;
+  const period=Array.from({length:12},(_,i)=>year+'-'+String(i+1).padStart(2,'0'));
+  const currentClosed=new Set(closedMonths).has(currentMonth),past=period.filter(m=>m<currentMonth||m===currentMonth&&currentClosed),future=period.filter(m=>!past.includes(m));
+  const baseline=previousReportMonths(currentMonth);
+  out.missing=[...new Set([...past,...(future.length?baseline:[])].filter(m=>!valid(rows.get(m))))];
+  if(out.missing.length||future.length&&baseline.length!==3){out.status='missing';return out;}
+  const totals=past.reduce((s,m)=>{const row=rows.get(m);return {income:s.income+row.income,spending:s.spending+row.netSpending,net:s.net+row.net};},{income:0,spending:0,net:0});
+  if(!future.length)return {status:'complete',actual:totals,actualMonths:past,yearEnd:totals.net,projected:0,baseline:[]};
+  const average=read=>Math.round(baseline.reduce((n,m)=>n+read(rows.get(m)),0)/3);
+  const fixed=b=>fixedKeys.reduce((n,k)=>n+b[k],0);
+  const ordinary={salary:average(r=>r.salary),fixed:average(r=>fixed(r.breakdown)),variable:average(r=>r.breakdown.ordinaryVariable)};
+  // Negative ordinary expenses may be genuine net refunds; retain historical
+  // actuals but do not predict further net refund months from them.
+  ordinary.variable=Math.max(0,ordinary.variable);
+  if(ordinary.salary<0||ordinary.fixed<0||!Object.values(ordinary).every(Number.isSafeInteger))return out;
+  const current=rows.get(currentMonth),currentIncluded=!currentClosed&&valid(current);
+  const projections=future.map(month=>{
+    if(month===currentMonth&&currentIncluded){const b=current.breakdown;
+      const spending=fixed(b)+Math.max(ordinary.variable,b.ordinaryVariable)+b.specialVariable-b.otherIncome;
+      return {month,income:current.income,spending,net:current.income-spending,source:'current-record'};}
+    const spending=ordinary.fixed+ordinary.variable;
+    return {month,income:ordinary.salary,spending,net:ordinary.salary-spending,source:'baseline'};
+  });
+  const projected=projections.reduce((n,r)=>n+r.net,0),yearEnd=totals.net+projected;
+  if(![...Object.values(totals),projected,yearEnd,...projections.flatMap(r=>[r.income,r.spending,r.net])].every(Number.isFinite))return out;
+  return {status:'ready',actual:totals,actualMonths:past,baseline,ordinary,projections,projected,yearEnd,currentIncluded,currentClosed};
+}
+
+/** Side-by-side values only, not an investment return or reconciliation.
+ * Asset deltas require a complete and unchanged set of accounts. */
+export function buildHouseholdAssetFlow({month,currentMonth,householdMonth,assetAnalysis,closed=false}={}){
+  if(!reportMonthKey(month)||!reportMonthKey(currentMonth)||month>currentMonth)return {status:'future',cash:null,asset:null};
+  const cash=householdMonth?.month===month&&!householdMonth.reason&&Number.isFinite(householdMonth.net)?householdMonth.net:null;
+  const a=assetAnalysis,scopeChanged=a?.scope?.changed===true;
+  const asset=a?.month===month&&a?.prevMonth===reportPreviousMonth(month)&&a.current?.complete&&a.previous?.complete&&a.scope?.changed===false&&Number.isFinite(a.netChange)?a.netChange:null;
+  return {status:cash!==null&&asset!==null?'ready':'incomplete',cash,asset,scopeChanged,closed:!!closed,current:month===currentMonth};
 }
 
 // Compare only the intersection of fully comparable, elapsed calendar-use months.
