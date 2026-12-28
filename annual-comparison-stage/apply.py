@@ -177,8 +177,14 @@ def browser(s):
     await navigate(page,'レポート');await click(page,'年間');
     await visible(page,'比較可能 2 / 12 ヶ月');
     await click(page,'前年比を表示');await visible(page,'比較対象 1 / 11 ヶ月',true);
-    await visible(page,'¥210,000',true);await visible(page,'¥230,000',true);
-    await visible(page,'+¥20,000',true);await visible(page,'品目別の増減（変動費）',true);
+    const panel=page.locator('section').filter({has:page.getByText('前年比・支出傾向（同月比較）',{exact:true})}).last();
+    const incomeRow=panel.getByText('手取り収入',{exact:true}).locator('..');
+    await incomeRow.getByText('¥210,000',{exact:true}).waitFor({state:'visible'});
+    await incomeRow.getByText('¥230,000',{exact:true}).waitFor({state:'visible'});
+    assert((await incomeRow.innerText()).includes('+¥20,000'));
+    const spendingRow=panel.getByText('支出純額',{exact:true}).locator('..');
+    assert((await spendingRow.innerText()).includes('+¥3,800'));
+    await visible(page,'品目別の増減（変動費）',true);
     await page.locator('summary').filter({hasText:'比較対象外の理由'}).click();
     await visible(page,'2026-12：当月は途中経過のため対象外',true);
     assert.equal(writes.length,0,'comparison must be read only');
