@@ -13,7 +13,7 @@ import {syntheticAcceptance} from './synthetic-acceptance.mjs';
 import {publicModules} from './public-files.mjs';
 
 const [root='.',driver,chrome,mode]=process.argv.slice(2);
-assert(mode===undefined||mode==='--annual-only'||mode==='--yoy-only'||mode==='--budget-only'||mode==='--insights-only');
+assert(mode===undefined||mode==='--annual-only'||mode==='--yoy-only'||mode==='--budget-only'||mode==='--insights-only'||mode==='--year-boundary-only');
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 let harness=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].find(m=>m[2].includes('function xde(')&&m[2].includes('function TkLocalQuery('))?.[2];
 assert(harness,'Missing bundled app root');
@@ -65,7 +65,7 @@ console.log('PASS: whole app module and isolated authentication/storage adapter 
 if(!driver)process.exit(0);
 
 const {chromium}=await import(pathToFileURL(driver).href);
-const fixture=syntheticAcceptance(),monthKey='tokuhara-month-'+fixture.month+'-v2',priorKey='tokuhara-month-'+fixture.prior+'-v2';
+const fixture=syntheticAcceptance(),monthKey='tokuhara-month-'+(mode==='--year-boundary-only'?'2027-01':fixture.month)+'-v2',priorKey='tokuhara-month-'+fixture.prior+'-v2';
 const dbPrefix='/synthetic-db/households/tokuhara_family_v1/data/';
 const modules=new Set(publicModules.map(n=>'/'+n));
 const styles=[...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)].map(m=>'<style>'+m[1]+'</style>').join('');
@@ -152,6 +152,22 @@ try{
  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
  for(const width of [412,1366]){
   reset();
+  if(mode==='--year-boundary-only'){
+   const oldMaster={...fixture.master,_personalRecurringStartMonths:{tocchan:{'test-recurring':'2026-01'},sae:{}}};
+   const oldRecurring=oldMaster.personalRecurring.tocchan[0],newRecurring={...oldRecurring,id:'new-recurring',name:'2027年開始定期費',total:2000};
+   const newMaster={...oldMaster,fixedExpenses:oldMaster.fixedExpenses.map(r=>({...r,name:'2027年固定費',total:12000,tocchan:6000,sae:6000})),personalRecurring:{tocchan:[oldRecurring,newRecurring],sae:[]},_personalRecurringStartMonths:{tocchan:{'test-recurring':'2026-01','new-recurring':'2027-01'},sae:{}},_personalRecurringEndMonths:{tocchan:{'test-recurring':'2027-01'},sae:{}}};
+   const seed=(m,master,income,bonus,recurring)=>{
+    const joint={...fixture.joint,_masterSnapshot:master,variableExpenses:fixture.joint.variableExpenses.map(r=>({...r,date:m+r.date.slice(7),name:r.name+' '+m}))};
+    records.set('tokuhara-month-'+m+'-v2',JSON.stringify(joint));
+    records.set('personal_'+m+'_tocchan',JSON.stringify({...fixture.personalA,income,bonus,expenses:fixture.personalA.expenses.map(r=>({...r,date:m+r.date.slice(7)})),_recurringSnapshot:recurring}));
+    records.set('personal_'+m+'_sae',JSON.stringify({...fixture.personalB,_recurringSnapshot:[]}));
+   };
+   for(let i=1;i<=12;i++)seed('2026-'+String(i).padStart(2,'0'),oldMaster,120000,10000,[oldRecurring]);
+   seed('2027-01',oldMaster,130000,0,[oldRecurring]); // Deliberately stale snapshots while current-month live master is new.
+   records.set('tokuhara-master-v2',JSON.stringify(newMaster));
+   records.set('tokuhara-locked-v1',JSON.stringify(['2026-12']));
+   records.set('tokuhara-asset-2027-01-v1',JSON.stringify({month:'2027-01',balances:{'test-deposit':70000,'test-loan':17000}}));
+  }
   if(mode==='--budget-only')records.set('tokuhara-master-v2',JSON.stringify({...fixture.master,budgets:{food:3000,other:10000,dining:0}}));
   if(mode==='--insights-only'){
    // Keep October in the same account scope but intentionally leave its balances missing.
@@ -186,8 +202,86 @@ try{
   });
   try{
    const page=await context.newPage();page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));
-   await page.clock.setFixedTime(new Date('2026-12-19T03:00:00Z'));
+   await page.clock.setFixedTime(new Date(mode==='--year-boundary-only'?'2027-01-05T03:00:00Z':'2026-12-19T03:00:00Z'));
    await page.goto(origin);
+   if(mode==='--year-boundary-only'){
+    const before=new Map(records),jan='2027-01',dec='2026-12';
+    await monthSelect(page).waitFor();assert.equal(await monthSelect(page).inputValue(),jan);
+    await visible(page,'家族全体の収支');await visible(page,'¥211,700',true);
+    await navigate(page,'レポート');await click(page,'年間');
+    await visible(page,'2027年 家族全体の収支');await visible(page,'比較可能 1 / 1 ヶ月');
+    const forecast=page.getByRole('region',{name:'年間収支の着地予測'});
+    const projected=forecast.getByText('+¥2,463,400',{exact:true});await projected.first().waitFor();assert.equal(await projected.count(),2,'January has zero elapsed months: year-end and projected totals agree');
+    await forecast.getByText('2026-10〜2026-12',{exact:false}).waitFor();
+    await click(page,'前年比を表示');await visible(page,'比較対象 0 / 0 ヶ月',true);
+    await click(page,'資産');const flow=page.getByRole('region',{name:'家計収支と純資産増減'});
+    await flow.getByText('+¥11,000',{exact:true}).waitFor();
+    await flow.getByText('+¥211,700',{exact:true}).waitFor();
+    await monthSelect(page).selectOption(dec);
+    await flow.getByText('+¥12,000',{exact:true}).waitFor();
+    await flow.getByText('+¥214,700',{exact:true}).waitFor();
+    await click(page,'年間');await visible(page,'2026年 家族全体の収支');await visible(page,'比較可能 12 / 12 ヶ月');
+    await visible(page,'¥2,576,400',true);
+    await navigate(page,'共同費');await page.locator('.tk-month-close-control').getByRole('button',{name:'締めを解除',exact:true}).waitFor();
+    assert(await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).isDisabled());
+    await click(page,'🏠 固定費');await visible(page,'検証用固定費',true);
+    assert.equal(await page.getByText('2027年固定費',{exact:true}).count(),0);
+    await navigate(page,'個人費');await visible(page,'検証用定期費',true);
+    assert.equal(await page.getByText('2027年開始定期費',{exact:true}).count(),0);
+    assert(await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).isDisabled());
+    await monthSelect(page).selectOption(jan);
+    await visible(page,'2027年開始定期費',true);
+    assert.equal(await page.getByText('検証用定期費',{exact:true}).count(),0);
+    await navigate(page,'共同費');await click(page,'🏠 固定費');await visible(page,'2027年固定費',true);
+    await click(page,'💳 変動費');await click(page,'明細CSV取込（共同変動費）');
+    await page.getByLabel('明細CSVファイル',{exact:true}).setInputFiles({name:'year-boundary.csv',mimeType:'text/csv',buffer:Buffer.from('日付,名称,金額\n2027-01-05,年初登録試験,101\n2026-12-31,旧年対象外,999')});
+    await visible(page,'2件読み込み');
+    for(const [label,value] of [['取引日の列','0'],['名称の列','1'],['金額の列','2'],['支出の符号','positive'],['支払方法（選択行すべて）','共同口座（住信SBI）'],['カテゴリ（選択行すべて）','food'],['分担（選択行すべて）','half']])await select(page,label,value);
+    await click(page,'プレビューを作成');await visible(page,'対象月外');
+    await page.getByRole('checkbox',{name:/年初登録試験/}).check();await page.getByRole('checkbox',{name:/選択行は未登録/}).check();
+    await click(page,'1件を登録');await visible(page,'1件の登録を確認しました');
+    const saved=JSON.parse(records.get(monthKey));
+    const row=saved.variableExpenses.find(r=>r.name==='年初登録試験');
+    assert.deepEqual([row.date,row.total,row.tocchan,row.sae],['2027-01-05',101,51,50]);
+    assert(!saved.variableExpenses.some(r=>r.name==='旧年対象外'));
+    assert.equal(writes.filter(k=>k===monthKey).length,1);
+    for(const [k,v] of before)if(![monthKey,'tokuhara-last-update-v1','_write_epoch_v1'].includes(k))assert.equal(records.get(k),v,k+' unchanged');
+    await page.reload();await monthSelect(page).waitFor();assert.equal(await monthSelect(page).inputValue(),jan);
+    await query(page,'¥3,901');
+    // Explicitly close January with stale saved snapshots; the live master
+    // remains unchanged and the closing snapshot must equal the current display.
+    const beforeClose=new Map(records),aKey='personal_'+jan+'_tocchan',bKey='personal_'+jan+'_sae',lk='tokuhara-locked-v1';
+    const previousJoint=JSON.parse(beforeClose.get(monthKey)),previousPersonal=JSON.parse(beforeClose.get(aKey));
+    assert.equal(previousJoint._masterSnapshot.fixedExpenses[0].total,10000);
+    assert.equal(previousPersonal._recurringSnapshot[0].total,1000);
+    await page.locator('.tk-month-close-control').getByRole('button',{name:'この月を締める',exact:true}).click();
+    await click(page,'月全体を締める');
+    await page.locator('.tk-month-close-control').getByRole('button',{name:'締めを解除',exact:true}).waitFor();
+    const closedJoint=JSON.parse(records.get(monthKey)),closedPersonal=JSON.parse(records.get(aKey));
+    assert.equal(closedJoint._masterSnapshot.fixedExpenses[0].total,12000);
+    assert.equal(closedPersonal._recurringSnapshot[0].total,2000);
+    assert.deepEqual(closedJoint.variableExpenses,previousJoint.variableExpenses);
+    assert.deepEqual(closedJoint.fixedOverrides,previousJoint.fixedOverrides);
+    assert.deepEqual(closedPersonal,{...previousPersonal,_recurringSnapshot:closedPersonal._recurringSnapshot});
+    assert.deepEqual(JSON.parse(records.get(lk)),[dec,jan]);
+    for(const [k,v] of beforeClose)if(![monthKey,aKey,lk,'_write_epoch_v1'].includes(k))assert.equal(records.get(k),v,k+' unchanged on close');
+    assert.equal(records.get(bKey),beforeClose.get(bKey));
+    const afterClose=new Map(records),writeCount=writes.length;
+    // Advance into February and verify January is now an eligible same-month pair.
+    await page.clock.setFixedTime(new Date('2027-02-01T03:00:00Z'));
+    await page.reload();await monthSelect(page).waitFor();
+    await monthSelect(page).selectOption(jan);
+    await navigate(page,'レポート');await click(page,'年間');await visible(page,'2027年 家族全体の収支');
+    await click(page,'前年比を表示');await visible(page,'比較対象 1 / 1 ヶ月',true);
+    await navigate(page,'共同費');await click(page,'🏠 固定費');await visible(page,'2027年固定費',true);
+    await page.locator('.tk-month-close-control').getByRole('button',{name:'締めを解除',exact:true}).waitFor();
+    await navigate(page,'個人費');await visible(page,'2027年開始定期費',true);
+    assert.equal(writes.length,writeCount,'year rollover must not write records');
+    assert.deepEqual(records,afterClose,'all records unchanged after rollover');
+    assert.deepEqual(rejected,[]);assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);
+    console.log('PASS: year boundary, prior snapshots and close lock, January forecast, assets, same-month comparison, isolated January save '+width);
+    continue;
+   }
    await monthSelect(page).waitFor({state:'visible'});assert.equal(await monthSelect(page).inputValue(),fixture.month);
    await visible(page,'家族全体の収支');await visible(page,'¥230,000',true);await visible(page,'¥15,300',true);await visible(page,'¥214,700',true);
    if(mode==='--insights-only'){
@@ -374,14 +468,20 @@ try{
    await page.reload();await monthSelect(page).waitFor({state:'visible'});
    await navigate(page,'共同費');await visible(page,'総合試験新規',true);
    await query(page,'¥3,901');
-   // Close the actual selected month through the common control. Only registry writes permitted.
+   // Close the selected month. Only snapshot fields and registry may change.
    const closeControl=page.locator('.tk-month-close-control');
    const beforeClose=new Map(records);
    await closeControl.getByRole('button',{name:'この月を締める',exact:true}).click();
    await click(page,'月全体を締める');
    await closeControl.getByRole('button',{name:'締めを解除',exact:true}).waitFor();
    assert.deepEqual(JSON.parse(records.get('tokuhara-locked-v1')),[fixture.month]);
-   for(const [key,value] of beforeClose)if(key!=='tokuhara-locked-v1')assert.equal(records.get(key),value,key+' unchanged');
+   for(const [key,value] of beforeClose){
+    if(['tokuhara-locked-v1','_write_epoch_v1'].includes(key))continue;
+    if(key==='personal_'+fixture.month+'_tocchan'||key==='personal_'+fixture.month+'_sae'){
+     const actual=JSON.parse(records.get(key)),p=key.endsWith('tocchan')?'tocchan':'sae';
+     assert.deepEqual(actual,{...JSON.parse(value),_recurringSnapshot:fixture.master.personalRecurring[p]});
+    }else assert.equal(records.get(key),value,key+' unchanged');
+   }
    await navigate(page,'共同費');
    assert(await page.getByRole('button',{name:'＋ 支出を追加',exact:true}).isDisabled());
    assert.equal(await page.getByRole('button',{name:'検証用共同費の操作',exact:true}).count(),0);
@@ -415,5 +515,5 @@ try{
    console.log('PASS: month isolation, reload persistence and network boundaries '+width);
   }finally{await context.close();}
  }
- console.log(mode==='--insights-only'?'PASS: RC21 report navigation and insights on mobile and desktop, synthetic data only':mode==='--budget-only'?'PASS: budget acceptance on mobile and desktop, synthetic data only':mode==='--yoy-only'?'PASS: year-over-year acceptance on mobile and desktop, synthetic data only':mode==='--annual-only'?'PASS: annual report acceptance on mobile and desktop, synthetic data only':'PASS: whole app acceptance on mobile and desktop, synthetic data only');
+ console.log(mode==='--year-boundary-only'?'PASS: year-boundary acceptance on mobile and desktop, synthetic data only':mode==='--insights-only'?'PASS: RC21 report navigation and insights on mobile and desktop, synthetic data only':mode==='--budget-only'?'PASS: budget acceptance on mobile and desktop, synthetic data only':mode==='--yoy-only'?'PASS: year-over-year acceptance on mobile and desktop, synthetic data only':mode==='--annual-only'?'PASS: annual report acceptance on mobile and desktop, synthetic data only':'PASS: whole app acceptance on mobile and desktop, synthetic data only');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
