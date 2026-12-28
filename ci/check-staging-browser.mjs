@@ -109,6 +109,10 @@ try{
    const oldKey='tokuhara-kakeibo-staging-'+oldVersion,newKey='tokuhara-kakeibo-staging-'+expectedVersion;
    await page.locator('input[type=email]').fill('synthetic@example.invalid');
    // Simulate a partially deployed release: the new SW is served, one module is stale.
+   const reuseAsset=publicFiles.find(n=>/^[a-z0-9-]+-[a-f0-9]{64}\.html$/.test(n));
+   const reuseEnabled=sw.includes('verifiedPreviousResponse')&&reuseAsset;
+   const priorHits=()=>hits.filter(n=>n===reuseAsset).length;
+   const beforeUpdate=priorHits();
    served=files;corrupt=true;
    const rejected=await page.evaluate(async()=>{
     const registration=await navigator.serviceWorker.ready;
@@ -123,6 +127,7 @@ try{
     });
    });
    assert.equal(rejected,'redundant','Corrupt release must not activate');
+   if(reuseEnabled)assert.equal(priorHits(),beforeUpdate,'Unchanged asset should not be re-fetched even on rejected update');
    assert.deepEqual(await page.evaluate(()=>caches.keys()),[oldKey]);
    assert.equal(await page.evaluate(()=>window.APP_VERSION),oldVersion);
    assert.equal(await page.locator('input[type=email]').inputValue(),'synthetic@example.invalid');
@@ -133,6 +138,17 @@ try{
    assert.equal(await page.evaluate(()=>window.APP_VERSION),oldVersion);
    assert.equal(await page.locator('input[type=email]').inputValue(),'synthetic@example.invalid');
    assert.deepEqual((await page.evaluate(()=>caches.keys())).sort(),[oldKey,newKey].sort());
+   if(reuseEnabled){
+    assert.equal(priorHits(),beforeUpdate,'Unchanged asset must not be fetched again during a correct update');
+    const digest=await page.evaluate(async({key,name})=>{
+     const response=await (await caches.open(key)).match('/'+name);
+     if(!response)return null;
+     const sum=new Uint8Array(await crypto.subtle.digest('SHA-256',await response.arrayBuffer()));
+     return Array.from(sum,b=>b.toString(16).padStart(2,'0')).join('');
+    },{key:newKey,name:reuseAsset});
+    assert.equal(digest,reuseAsset.match(/-([a-f0-9]{64})\.html$/)[1]);
+    console.log('PASS: actual Chromium update reused '+Buffer.byteLength(files[reuseAsset])+' unchanged uncompressed bytes with exact digest and no extra HTTP request');
+   }
    const prior=await page.evaluate(async v=>await (await fetch('./finance-core.mjs?v='+v)).text(),oldVersion);
    assert.equal(prior,oldFiles['finance-core.mjs'],'Open tab must receive its own prior version');
    const miss=await page.evaluate(async()=> (await fetch('./finance-core.mjs?v=v2026.12.01.UNKNOWN-STAGING')).status);
