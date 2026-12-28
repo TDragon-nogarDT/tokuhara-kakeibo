@@ -12,7 +12,8 @@ import {pathToFileURL} from 'node:url';
 import {syntheticAcceptance} from './synthetic-acceptance.mjs';
 import {publicModules} from './public-files.mjs';
 
-const [root='.',driver,chrome]=process.argv.slice(2);
+const [root='.',driver,chrome,mode]=process.argv.slice(2);
+assert(mode===undefined||mode==='--annual-only');
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 let harness=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].find(m=>m[2].includes('function xde(')&&m[2].includes('function TkLocalQuery('))?.[2];
 assert(harness,'Missing bundled app root');
@@ -168,6 +169,21 @@ try{
    await page.goto(origin);
    await monthSelect(page).waitFor({state:'visible'});assert.equal(await monthSelect(page).inputValue(),fixture.month);
    await visible(page,'家族全体の収支');await visible(page,'¥230,000',true);await visible(page,'¥15,300',true);await visible(page,'¥214,700',true);
+   if(mode==='--annual-only'){
+    await navigate(page,'レポート');await click(page,'年間');
+    await visible(page,'2026年 家族全体の収支');await visible(page,'比較可能 1 / 12 ヶ月');
+    await visible(page,'¥214,700',true);await visible(page,'93.3%',true);
+    await visible(page,'支出の内訳（対象月のみ）');await visible(page,'家族の品目別分類（対象月の変動費）');
+    await visible(page,'共同固定費',true);await visible(page,'¥3,800',true);
+    await page.locator('summary').filter({hasText:'月別収支・対象外の理由'}).click();
+    await visible(page,'2026-12（当月・途中）');await visible(page,'共同費記録・固定費設定不足');
+    await click(page,'月次');await visible(page,'家族全体の収支');
+    assert.equal(writes.length,0,'annual report must be read only');
+    assert.deepEqual(rejected,[],'unexpected annual synthetic HTTP operation');
+    assert.deepEqual(errors,[],'annual browser errors');assert.deepEqual(blocked,[],'unexpected annual external requests');
+    console.log('PASS: annual income/spending/balance-rate, category and monthly coverage, read-only browser '+width);
+    continue;
+   }
    const alertButton=page.getByRole('button',{name:'OneDrive設定を開く',exact:true});
    assert.equal(await alertButton.count(),0);
    await page.evaluate(()=>window.syntheticBackupAlert('フォルダ権限がないため、自動保存を実行できません。'));
@@ -189,7 +205,7 @@ try{
    assert.equal(writes.length,0,'cancelled joint/personal drafts do not write');
    await navigate(page,'管理');await visible(page,'振込管理');
    await navigate(page,'レポート');await visible(page,'家族全体の収支');await visible(page,'¥214,700',true);
-   await click(page,'年間');await visible(page,'2026年 家族全体の収支');await visible(page,'比較可能 1 / 12 ヶ月');await visible(page,'¥214,700',true);
+   await click(page,'年間');await visible(page,'2026年 家族全体の収支');await visible(page,'比較可能 1 / 12 ヶ月');await visible(page,'¥214,700',true);await visible(page,'収支差額率');await visible(page,'支出の内訳（対象月のみ）');await visible(page,'家族の品目別分類（対象月の変動費）');await visible(page,'93.3%',true);
    await visible(page,'給与・賞与の年収（支給年基準）');
    await click(page,'月次');await visible(page,'家族全体の収支');
    await click(page,'資産');await visible(page,'純資産 12か月推移');await visible(page,'¥42,000',true);
@@ -276,5 +292,5 @@ try{
    console.log('PASS: month isolation, reload persistence and network boundaries '+width);
   }finally{await context.close();}
  }
- console.log('PASS: whole app acceptance on mobile and desktop, synthetic data only');
+ console.log(mode==='--annual-only'?'PASS: annual report acceptance on mobile and desktop, synthetic data only':'PASS: whole app acceptance on mobile and desktop, synthetic data only');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

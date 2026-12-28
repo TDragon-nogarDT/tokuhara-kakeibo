@@ -50,3 +50,30 @@ assert.equal(annual2.net,annual.net+230000-13800-500);
 assert.equal(buildHouseholdYearOverview({...annualInput,year:'2027'}).months.length,0);
 assert.equal(buildHouseholdReportSummary({...input,personalData:{...personalData,sae:{income:0,grossIncome:100000}}}).complete,false);
 console.log('PASS: annual calendar-month matched coverage, missing historic snapshots, no future values, gross-only input not treated as net salary');
+
+assert.equal(annual.balanceRate,214700/230000);
+assert.deepEqual(annual.breakdown,{jointFixed:10000,subscriptions:0,jointVariable:3800,tocchanRecurring:1000,tocchanVariable:500,saeRecurring:0,saeVariable:0,otherIncome:0,ordinaryVariable:4300,specialVariable:0});
+assert.equal(annual.variableParts.reduce((sum,p)=>sum+p.total,0),4300);
+const mix=structuredClone(annualInput);
+mix.records[f.month].variableExpenses.push(
+ {total:500,category:'food',special:true,items:[{total:300,category:'food',subcategory:'snack'},{total:200,category:'dining'}]},
+ {total:-100,category:'food'}, {total:-1000,isIncome:true,category:'gift'},
+ {total:80,category:'food',items:[{total:10,category:'food'}]});
+mix.personalRecords[f.month].tocchan.expenses.push({total:-250,isIncome:true,category:'gift'},{total:200,category:'entertainment',special:true});
+const frozen=JSON.stringify(mix),a=buildHouseholdYearOverview(mix);
+assert.equal(a.netSpending,14730);
+assert.equal(a.breakdown.otherIncome,1250);
+assert.equal(a.breakdown.specialVariable,700);
+assert.equal(a.breakdown.ordinaryVariable,4280);
+assert.equal(a.variableParts.reduce((sum,p)=>sum+p.total,0),4980);
+assert.equal(a.variableParts.find(p=>p.category==='unclassified').total,80);
+assert(!a.variableParts.some(p=>p.category==='gift'));
+assert.equal(a.balanceRate,a.net/a.income);
+assert.equal(JSON.stringify(mix),frozen);
+const bad=structuredClone(annualInput);bad.personalRecords[f.month].sae.expenses=[{total:'100'}];
+assert.equal(buildHouseholdYearOverview(bad).covered,0);
+const missing=structuredClone(annualInput);delete missing.recurringByMonth[f.month].sae;
+assert.equal(buildHouseholdYearOverview(missing).covered,0);
+const invalid=structuredClone(annualInput);invalid.records[f.month].fixedOverrides={'test-fixed':{total:'500'}};
+assert.equal(buildHouseholdYearOverview(invalid).covered,0);
+console.log('PASS: annual expense reconciliation, positive/negative rows, separate other income, fixed and recurring costs, category integrity, missing/corrupt records, balance rate and immutable inputs');

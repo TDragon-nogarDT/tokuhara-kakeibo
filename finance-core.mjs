@@ -822,22 +822,66 @@ export function buildHouseholdReportSummary({totals,personalData={},recurringByP
 
 // Comparable calendar-use-month annual totals. Exclude incomplete months rather
 // than filling with zero or applying today's fixed/recurring settings retroactively.
+// All new amounts are projections of the existing monthly report; never persist them.
 export function buildHouseholdYearOverview({year,currentMonth,records={},personalRecords={},master,recurringByMonth={}}={}) {
-  const out={months:[],covered:0,income:0,netSpending:0,net:0};
-  if(!/^\d{4}$/.test(year)||!reportMonthKey(currentMonth))return out;
+  const keys=['jointFixed','subscriptions','jointVariable','tocchanRecurring','tocchanVariable','saeRecurring','saeVariable','otherIncome','ordinaryVariable','specialVariable'];
+  const zero=()=>Object.fromEntries(keys.map(k=>[k,0]));
+  const out={months:[],covered:0,income:0,netSpending:0,net:0,breakdown:zero(),variableParts:[],balanceRate:null};
+  if(!/^\d{4}$/.test(year)||!reportMonthKey(currentMonth)||!master)return out;
+  const validRows=rows=>Array.isArray(rows)&&rows.every(r=>r&&typeof r.total==='number'&&Number.isFinite(r.total));
+  const finite=n=>typeof n==='number'&&Number.isFinite(n);
+  const people=['tocchan','sae'],categories=new Map();
+  const addCategory=(row,shared)=>{
+    for(const part of expenseCategoryParts(row,{shared})){
+      const key=JSON.stringify([part.category,part.subcategory||null]);
+      const existing=categories.get(key)||{category:part.category,...(part.subcategory?{subcategory:part.subcategory}:{}),total:0};
+      existing.total+=part.total;categories.set(key,existing);
+    }
+  };
   for(let i=1;i<=12;i++){
     const month=year+'-'+String(i).padStart(2,'0');
     if(month>currentMonth)break;
     const joint=records[month],personal=personalRecords[month]||{},live=month===currentMonth;
-    const jointKnown=!!reportRows(joint)&&(live||
-      (Array.isArray(joint?._masterSnapshot?.fixedExpenses)&&Array.isArray(joint?._masterSnapshot?.subscriptions)));
-    const personalLoaded=['tocchan','sae'].every(p=>personal[p]&&Array.isArray(personal[p].expenses)&&(live||Array.isArray(personal[p]._recurringSnapshot)));
-    if(!jointKnown||!personalLoaded){out.months.push({month,reason:!jointKnown?'共同費記録・固定費設定不足':'個人費記録・定期費設定不足'});continue;}
+    const exclude=reason=>out.months.push({month,reason});
+    const settings=live?master:joint?._masterSnapshot;
+    const jointKnown=!!reportRows(joint)&&validRows(settings?.fixedExpenses)&&validRows(settings?.subscriptions)&&
+      [...settings.fixedExpenses,...settings.subscriptions].every(r=>validRows([joint.fixedOverrides?.[r.id]||r]))&&
+      joint.variableExpenses.every(r=>r.method==null||typeof r.method==='string');
+    if(!jointKnown){exclude('共同費記録・固定費設定不足');continue;}
+    const personalLoaded=people.every(p=>personal[p]&&validRows(personal[p].expenses)&&(live||validRows(personal[p]._recurringSnapshot)));
+    if(!personalLoaded){exclude('個人費記録・定期費設定不足');continue;}
+    // The caller supplies the same effective recurring rows as the monthly UI.
+    // A genuinely empty historic snapshot is also known if the caller omitted its projection.
+    const recurring=Object.fromEntries(people.map(p=>[p,recurringByMonth[month]?.[p]??(!live&&personal[p]._recurringSnapshot.length===0?[]:null)]));
+    if(!people.every(p=>validRows(recurring[p]))){exclude('個人費の定期費設定不足');continue;}
+    if(!people.every(p=>finite(personal[p].income)&&(personal[p].bonus==null||finite(personal[p].bonus)))){exclude('給与・賞与入力確認');continue;}
     const totals=calculateHouseholdTotals(master,joint,live);
-    const summary=buildHouseholdReportSummary({totals,personalData:personal,recurringByPerson:recurringByMonth[month],jointKnown,personalLoaded});
-    if(!summary.complete){out.months.push({month,reason:'給与入力確認'});continue;}
+    const summary=buildHouseholdReportSummary({totals,personalData:personal,recurringByPerson:recurring,jointKnown,personalLoaded});
+    if(!summary.complete){exclude('給与入力確認');continue;}
+    const b=zero();
+    b.jointFixed=totals.fixed.total;b.subscriptions=totals.subs.total;
+    const consume=(rows,key,shared,variable)=>{
+      for(const r of rows){
+        if(r.isIncome){b.otherIncome-=r.total;continue;}
+        b[key]+=r.total;
+        if(variable){b[r.special?'specialVariable':'ordinaryVariable']+=r.total;}
+      }
+    };
+    consume(joint.variableExpenses,'jointVariable',true,true);
+    for(const p of people){
+      consume(personal[p].expenses,p+'Variable',false,true);
+      consume(recurring[p],p+'Recurring',false,false);
+    }
+    const reconstructed=b.jointFixed+b.subscriptions+b.jointVariable+b.tocchanRecurring+b.tocchanVariable+b.saeRecurring+b.saeVariable-b.otherIncome;
+    if(![summary.income,summary.netSpending,summary.net,...Object.values(b)].every(finite)||Math.abs(reconstructed-summary.netSpending)>1e-7){exclude('金額の照合が必要');continue;}
+    // Income receipts are excluded from category spending, signed refunds retained.
+    for(const r of joint.variableExpenses)if(!r.isIncome)addCategory(r,true);
+    for(const p of people)for(const r of personal[p].expenses)if(!r.isIncome)addCategory(r,false);
     out.months.push({month,income:summary.income,netSpending:summary.netSpending,net:summary.net});
     out.covered++;out.income+=summary.income;out.netSpending+=summary.netSpending;out.net+=summary.net;
+    for(const k of keys)out.breakdown[k]+=b[k];
   }
+  out.variableParts=[...categories.values()];
+  out.balanceRate=out.covered&&out.income>0?out.net/out.income:null;
   return out;
 }

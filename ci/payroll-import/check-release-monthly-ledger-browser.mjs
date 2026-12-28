@@ -14,7 +14,7 @@ try{
  let script=fs.readFileSync(path.join(candidate,'ci/check-app-flow-browser.mjs'),'utf8');
  const replace=(a,b)=>{assert.equal(script.split(a).length,2,'Review staging monthly test anchor: '+a.slice(0,100));script=script.replace(a,()=>b);};
  const version=fs.readFileSync(path.join(stage,'index.html'),'utf8').match(/window\.APP_VERSION="([^"]+)"/)?.[1];
- assert(/^v\d{4}\.\d{2}\.\d{2}\.(?:PAYROLL-PDF-RC\d+|CATEGORY-AI-RC16)-STAGING$/.test(version||''),'Review staging version');
+ assert(/^v\d{4}\.\d{2}\.\d{2}\.(?:PAYROLL-PDF-RC\d+|CATEGORY-AI-RC16|ANNUAL-ANALYSIS-RC17)-STAGING$/.test(version||''),'Review staging version');
  replace('window.APP_VERSION="synthetic-whole-app";','window.APP_VERSION='+JSON.stringify(version)+';');
  replace("server.listen(0,'127.0.0.1',resolve)","server.listen(8787,'127.0.0.1',resolve)");
  replace(`ETag:'"synthetic-root"'`, "ETag:etag('root')");
