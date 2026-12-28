@@ -158,7 +158,7 @@ try{
    records.set('tokuhara-asset-master-v1',JSON.stringify({...fixture.assets,setupComplete:true,accounts:fixture.assets.accounts.map(a=>({...a,startMonth:'2026-10'}))}));
    for(let i=1;i<=11;i++){
     const m='2026-'+String(i).padStart(2,'0'),oldMaster={...fixture.master,fixedExpenses:fixture.master.fixedExpenses.map(r=>({...r,total:9000,tocchan:4500,sae:4500}))};
-    records.set('tokuhara-month-'+m+'-v2',JSON.stringify({...fixture.joint,_masterSnapshot:oldMaster,variableExpenses:[{...fixture.joint.variableExpenses[0],date:m+'-01',total:1000,tocchan:500,sae:500,rawAmt:'1000'}]}));
+    records.set('tokuhara-month-'+m+'-v2',JSON.stringify({...fixture.joint,_masterSnapshot:oldMaster,variableExpenses:[{...fixture.joint.variableExpenses[0],name:'検証用共同費 '+m,date:m+'-01',total:1000,tocchan:500,sae:500,rawAmt:'1000'}]}));
     records.set('personal_'+m+'_tocchan',JSON.stringify({...fixture.personalA,bonus:0,expenses:fixture.personalA.expenses.map(r=>({...r,date:m+'-03'})),_recurringSnapshot:[]}));
     records.set('personal_'+m+'_sae',JSON.stringify({...fixture.personalB,_recurringSnapshot:[]}));
    }
@@ -203,10 +203,19 @@ try{
     await flow.getByText('+¥12,000',{exact:true}).waitFor({state:'visible'});
     await page.getByRole('button',{name:'テーマ切替',exact:true}).first().click();
     await flow.getByText('+¥12,000',{exact:true}).waitFor({state:'visible'});
-    await monthSelect(page).selectOption('2026-11');
+    // The app unmounts its report while loading the new month. Confirm the
+    // newly selected month's joint data has arrived, then reopen the asset tab.
+    const reopenAssetMonth=async m=>{
+     await navigate(page,'共同費');await click(page,'💳 変動費');
+     await monthSelect(page).selectOption(m);
+     await visible(page,'検証用共同費 '+m,true);
+     await navigate(page,'レポート');await click(page,'資産');
+     assert.equal(await monthSelect(page).inputValue(),m);
+    };
+    await reopenAssetMonth('2026-11');
     await flow.getByText('当月・前月の残高が未入力または比較できません。',{exact:true}).waitFor({state:'visible'});
     assert.equal(await flow.getByText('+¥12,000',{exact:true}).count(),0);
-    await monthSelect(page).selectOption('2026-10');
+    await reopenAssetMonth('2026-10');
     await flow.getByText('口座構成が変わったため、同一範囲の純資産増減として比較しません。',{exact:true}).waitFor({state:'visible'});
     assert.equal(writes.length,0,'RC20 insights must be read-only');
     assert.deepEqual(records,before,'RC20 leaves every record unchanged');
