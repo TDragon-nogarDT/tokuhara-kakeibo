@@ -165,8 +165,8 @@ replace(p,"   const alertButton=page.getByRole('button',{name:'OneDrive設定を
     await visible(page,'2026-12（当月・途中）');await visible(page,'共同費記録・固定費設定不足');
     await click(page,'月次');await visible(page,'家族全体の収支');
     assert.equal(writes.length,0,'annual report must be read only');
-    assert.deepEqual(rejected,[],'unexpected synthetic HTTP operation');
-    assert.deepEqual(errors,[],'annual browser errors');assert.deepEqual(blocked,[],'unexpected external requests');
+    assert.deepEqual(rejected,[],'unexpected annual synthetic HTTP operation');
+    assert.deepEqual(errors,[],'annual browser errors');assert.deepEqual(blocked,[],'unexpected annual external requests');
     console.log('PASS: annual income/spending/balance-rate, category and monthly coverage, read-only browser '+width);
     continue;
    }
