@@ -831,11 +831,13 @@ export function buildHouseholdYearOverview({year,currentMonth,records={},persona
   const validRows=rows=>Array.isArray(rows)&&rows.every(r=>r&&typeof r.total==='number'&&Number.isFinite(r.total));
   const finite=n=>typeof n==='number'&&Number.isFinite(n);
   const people=['tocchan','sae'],categories=new Map();
-  const addCategory=(row,shared)=>{
+  const addCategory=(row,shared,monthly)=>{
     for(const part of expenseCategoryParts(row,{shared})){
       const key=JSON.stringify([part.category,part.subcategory||null]);
       const existing=categories.get(key)||{category:part.category,...(part.subcategory?{subcategory:part.subcategory}:{}),total:0};
       existing.total+=part.total;categories.set(key,existing);
+      const m=monthly.get(key)||{category:part.category,...(part.subcategory?{subcategory:part.subcategory}:{}),total:0};
+      m.total+=part.total;monthly.set(key,m);
     }
   };
   for(let i=1;i<=12;i++){
@@ -875,13 +877,55 @@ export function buildHouseholdYearOverview({year,currentMonth,records={},persona
     const reconstructed=b.jointFixed+b.subscriptions+b.jointVariable+b.tocchanRecurring+b.tocchanVariable+b.saeRecurring+b.saeVariable-b.otherIncome;
     if(![summary.income,summary.netSpending,summary.net,...Object.values(b)].every(finite)||Math.abs(reconstructed-summary.netSpending)>1e-7){exclude('金額の照合が必要');continue;}
     // Income receipts are excluded from category spending, signed refunds retained.
-    for(const r of joint.variableExpenses)if(!r.isIncome)addCategory(r,true);
-    for(const p of people)for(const r of personal[p].expenses)if(!r.isIncome)addCategory(r,false);
-    out.months.push({month,income:summary.income,netSpending:summary.netSpending,net:summary.net});
+    const monthly=new Map();
+    for(const r of joint.variableExpenses)if(!r.isIncome)addCategory(r,true,monthly);
+    for(const p of people)for(const r of personal[p].expenses)if(!r.isIncome)addCategory(r,false,monthly);
+    out.months.push({month,income:summary.income,netSpending:summary.netSpending,net:summary.net,breakdown:b,variableParts:[...monthly.values()]});
     out.covered++;out.income+=summary.income;out.netSpending+=summary.netSpending;out.net+=summary.net;
     for(const k of keys)out.breakdown[k]+=b[k];
   }
   out.variableParts=[...categories.values()];
   out.balanceRate=out.covered&&out.income>0?out.net/out.income:null;
+  return out;
+}
+
+// Compare only the intersection of fully comparable, elapsed calendar-use months.
+// Never infer missing months or treat a missing year as zero.
+export function buildHouseholdYearComparison({year,currentMonth,currentOverview,previousOverview}={}){
+  const keys=['income','netSpending','net'];
+  const blank=()=>({income:0,netSpending:0,net:0,breakdown:{}});
+  const out={pairs:[],excluded:[],eligible:0,current:blank(),previous:blank(),metrics:null,categories:[]};
+  if(!/^\d{4}$/.test(year)||!reportMonthKey(currentMonth)||Number(year)<2)return out;
+  const priorYear=String(Number(year)-1).padStart(4,'0');
+  const byMonth=q=>new Map((q?.months||[]).map(m=>[m.month,m]));
+  const curr=byMonth(currentOverview),prev=byMonth(previousOverview),groups=new Map();
+  const valid=m=>m&&!m.reason&&keys.every(k=>typeof m[k]==='number'&&Number.isFinite(m[k]))&&m.breakdown&&Array.isArray(m.variableParts);
+  const compare=(current,previous)=>({current,previous,delta:current-previous,rate:previous>0?(current-previous)/previous:null});
+  const sum=(target,m,side)=>{
+    for(const k of keys)target[k]+=m[k];
+    for(const [k,v] of Object.entries(m.breakdown))target.breakdown[k]=(target.breakdown[k]||0)+v;
+    for(const p of m.variableParts){
+      const id=p.category==='dining'?'food':p.category;
+      const g=groups.get(id)||{category:id,current:0,previous:0,parts:new Map()};
+      const key=JSON.stringify([p.category,p.subcategory||null]);
+      const d=g.parts.get(key)||{category:p.category,subcategory:p.subcategory||null,current:0,previous:0};
+      g[side]+=p.total;d[side]+=p.total;g.parts.set(key,d);groups.set(id,g);
+    }
+  };
+  for(let i=1;i<=12;i++){
+    const suffix='-'+String(i).padStart(2,'0'),month=year+suffix,prior=priorYear+suffix;
+    if(month>currentMonth)break;
+    if(month===currentMonth){out.excluded.push({month,reason:'当月は途中経過のため対象外'});break;}
+    out.eligible++;
+    const a=curr.get(month),b=prev.get(prior);
+    if(!valid(a)){out.excluded.push({month,reason:'対象年：'+(a?.reason||'記録不足')});continue;}
+    if(!valid(b)){out.excluded.push({month,reason:'前年：'+(b?.reason||'記録不足')});continue;}
+    out.pairs.push({month,priorMonth:prior,...Object.fromEntries(keys.map(k=>[k,compare(a[k],b[k])]))});
+    sum(out.current,a,'current');sum(out.previous,b,'previous');
+  }
+  if(out.pairs.length){
+    out.metrics=Object.fromEntries(keys.map(k=>[k,compare(out.current[k],out.previous[k])]));
+    out.categories=[...groups.values()].map(g=>({category:g.category,...compare(g.current,g.previous),parts:[...g.parts.values()].map(d=>({...d,...compare(d.current,d.previous)})).sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta))})).sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta));
+  }
   return out;
 }

@@ -16,7 +16,7 @@ try{
  const replace=(a,b)=>{assert.equal(script.split(a).length,2,'Review guarded browser anchor: '+a.slice(0,100));script=script.replace(a,()=>b);};
  const manualOnly=fs.readFileSync(path.join(candidate,'index.html'),'utf8').includes('createMonthlyIncomeEditor(A,u,null)');
  const version=fs.readFileSync(path.join(candidate,'index.html'),'utf8').match(/window\.APP_VERSION="([^"]+)"/)?.[1];
- assert(/^v\d{4}\.\d{2}\.\d{2}\.(?:PAYROLL-PDF-RC\d+|CATEGORY-AI-RC16|ANNUAL-ANALYSIS-RC17)$/.test(version||''));
+ assert(/^v\d{4}\.\d{2}\.\d{2}\.(?:PAYROLL-PDF-RC\d+|CATEGORY-AI-RC16|ANNUAL-ANALYSIS-RC17|ANNUAL-COMPARE-RC18)$/.test(version||''));
  if(stagePublic){
   // Test the exact public staging build, not just a staging-labelled source. All
   // transformation-free assets must be byte-for-byte identical to reviewed source.
