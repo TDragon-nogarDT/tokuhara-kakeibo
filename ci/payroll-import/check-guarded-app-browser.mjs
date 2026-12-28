@@ -160,4 +160,5 @@ try{
  fs.writeFileSync(path.join(temp,'ci/guarded-test.mjs'),script);
  execFileSync(process.execPath,[path.join(temp,'ci/guarded-test.mjs'),temp,driver,chrome],{stdio:'inherit'});
  if(version.endsWith('HOUSEHOLD-INSIGHTS-RC20')||version.endsWith('REPORT-NAV-RC21'))execFileSync(process.execPath,[path.join(temp,'ci/guarded-test.mjs'),temp,driver,chrome,'--insights-only'],{stdio:'inherit'});
+ execFileSync(process.execPath,[path.join(temp,'ci/guarded-test.mjs'),temp,driver,chrome,'--year-boundary-only'],{stdio:'inherit'});
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
