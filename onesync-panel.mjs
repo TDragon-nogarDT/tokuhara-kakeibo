@@ -36,7 +36,7 @@ export function createOneSyncRuntime({getProjectId,requireSession,getSnapshot,wi
    if(!live())return result;
    const online=win.navigator.onLine!==false;
    if(!status.enabled){integrity=null;report(null);return online?{status:status.configured?'disabled':'setup-required'}:result}
-   if(online&&status.jobStatus==='not-attempted'){
+   if(online&&(status.jobStatus==='not-attempted'||status.mode==='download'&&status.retryState==='due')){
     try{result=await c.runIfDue({enabled:true})}catch{result={status:'unavailable'}}
     if(!live())return result;
     // Re-read the journal after the existing single-claim save. Do not report optimistic success.
@@ -104,13 +104,20 @@ export function createOneSyncRuntime({getProjectId,requireSession,getSnapshot,wi
  },stop(){if(!started)return;started=false;epoch++;integrity=null;doc.removeEventListener('visibilitychange',tick);win.removeEventListener('online',tick);win.removeEventListener('offline',tick);win.clearInterval(timer);publish(null,null)}};
 }
 
-const statusNames={'not-attempted':'本日未保存','claimed':'実行中または中断・要確認','local-verified':'本日の端末保存・復号照合済み','download-requested':'本日のダウンロード要求済み（保存未確認）','download-verified':'本日の選択ファイル・復号照合済み','review':'要確認（本日は自動再試行しません）'};
+const statusNames={'not-attempted':'本日未保存','claimed':'実行中または中断・要確認','local-verified':'本日の端末保存・復号照合済み','download-requested':'本日のダウンロード要求済み（保存未確認）','download-verified':'本日の選択ファイル・復号照合済み','review':'要確認'};
 const historyNames={'not-attempted':'保存記録なし','claimed':'実行中または中断','local-verified':'端末保存・照合済みの記録','download-requested':'ダウンロード要求のみ（未照合）','download-verified':'選択ファイル・照合済みの記録','review':'要確認'};
+const phaseNames={capture:'データ取得・確認',encrypt:'暗号化・復号照合',record:'保存前の記録',write:'保存要求',verify:'保存後の照合',finish:'処理結果の記録'};
+const reasonNames={'snapshot-read':'データ取得に失敗','source-auth':'ログイン認証の取得に失敗','source-app-check':'アプリ認証（App Check）の取得に失敗','source-http':'バックアップ元の通信に失敗','source-etag':'バックアップ元の更新識別子を取得できない','invalid-snapshot':'取得データの形式に問題','stale-snapshot':'取得データの日時が古い','encryption-failed':'暗号化処理に失敗','encryption-mismatch':'暗号化ファイルの復号照合に失敗','free-sync-size-limit':'ファイル容量が上限を超過','session-or-pause':'認証・画面表示・停止状態が変化','day-changed':'日本時間の日付が変化','journal-record':'保存前の端末記録に失敗','download-dispatch':'ダウンロード要求の成否が不明','journal-finish':'保存要求後の記録に失敗'};
+export const backupFailureText=f=>[Object.hasOwn(phaseNames,f?.phase)?phaseNames[f.phase]:null,Object.hasOwn(reasonNames,f?.reason)?reasonNames[f.reason]:null,[1,2].includes(f?.attempt)?'試行 '+f.attempt+' / 2':null].filter(Boolean).join('・')||'原因の記録なし';
 const integrityMessage=status=>status==='missing'?'本日の照合済み暗号化ファイルが端末に見つかりません。OneSync・保存先を確認してください。自動再作成はしません。':status==='mismatch'?'本日の端末ファイルが保存時の記録と一致しません。上書きせず保存先を確認してください。':null;
 const todayVerified=status=>['local-verified','download-verified'].includes(status?.jobStatus)&&typeof status.slot==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(status.slot)&&status.lastVerifiedSlot===status.slot;
 export function backupHealthMessage(status,access){
  if(!status?.configured||!status.enabled)return null;
- if(status.jobStatus==='review')return '本日の保存処理は要確認です。自動再試行しません。OneSyncと保存先を確認してください。';
+ if(status.jobStatus==='review'){
+  const detail=backupFailureText(status.failure);
+  if(status.mode==='download'&&['waiting','due'].includes(status.retryState))return '本日の保存処理は要確認です。'+detail+'。保存要求前の失敗のため、10分経過後、アプリ表示・オンライン時に1回だけ自動再試行します。';
+  return '本日の保存処理は要確認です。'+detail+'。自動再試行しません。OneSyncと保存先を確認してください。';
+ }
  if(status.jobStatus==='claimed')return '保存処理が実行中、または中断されています。状態を確認してください。';
  if(todayVerified(status))return null;
  const last=status.lastVerifiedSlot;
@@ -204,7 +211,7 @@ export function createOneSyncPanel(React,runtime){
      }),typeof access?.request!=='function')),
     status?.configured&&btn(status.enabled?'自動保存を停止':'自動保存を再開',act(async()=>{await runtime.controller().setEnabled(!status.enabled);await refresh();void runtime.tick()})),
     status?.configured&&status.enabled&&btn('本日の保存を確認・実行',act(async()=>{const r=await runtime.tick();if(valid())setMessage(r.reason==='free-sync-size-limit'?'暗号化ファイルが10 MBを超えたため保存を中止しました。':r.status==='local-verified'?'端末保存・復号照合済み。OneDrive到達は未確認です。':r.status==='skipped'?'本日の状態を確認しました。':r.status==='setup-required'?'フォルダのアクセス権限を確認してください。':r.status==='download-requested'?'ダウンロード要求済み。保存完了・OneDrive到達は未確認です。':'処理結果を確認してください。');await refresh()})),
-    isDownload&&status?.configured&&e('small',null,'端末保存の完了とOneDrive到達は自動確認できません。OneSyncの履歴・OneDriveのファイルをご確認ください。同じ日は方式を切り替えても再実行しません。'),
+    isDownload&&status?.configured&&e('small',null,'端末保存の完了とOneDrive到達は自動確認できません。OneSyncの履歴・OneDriveのファイルをご確認ください。保存要求前の一部の失敗に限り、10分後に1回だけ再試行します。保存要求後・中断・旧版の失敗記録は再試行しません。'),
     status?.latestDownload&&e('div',{style:section},e('strong',null,'最新のダウンロードファイルを照合'),
      e('div',{style:{overflowWrap:'anywhere'}},status.latestDownload.slot,'：',status.latestDownload.name),
      e('div',null,status.latestDownload.status==='download-verified'?'選択ファイル・復号照合済み':'未照合'),
@@ -240,7 +247,7 @@ export function createOneSyncPanel(React,runtime){
      e('div',null,'月次：',currentHistory.monthly.length,' / 24 ヶ月'),
      e('div',null,'重複を除く保管目安：',currentHistory.distinctCount,' 世代（照合済み記録 ',currentHistory.recordCount,' 件／過去24ヶ月）'),
      e('details',null,e('summary',null,'保管目安の日付'),e('div',null,'日次：',currentHistory.daily.join('、')||'なし'),e('div',null,'週次：',currentHistory.weekly.join('、')||'なし'),e('div',null,'月次：',currentHistory.monthly.join('、')||'なし')),
-     e('details',null,e('summary',null,'直近7日間の記録'),...currentHistory.recent.map(r=>e('div',{key:r.slot},r.slot,'：',historyNames[r.status]||'要確認')))
+     e('details',null,e('summary',null,'直近7日間の記録'),...currentHistory.recent.map(r=>e('div',{key:r.slot},r.slot,'：',historyNames[r.status]||'要確認',r.status==='review'?'（'+backupFailureText(r)+'）':'')))
     ),
     e('small',null,'この端末・ブラウザ・アカウントの照合済み記録だけを集計します。ダウンロード要求のみは保管世代に数えません。ファイルの現存やOneDrive到達は未照合です。記録がない日には未設定・未起動の日も含まれます。ファイルの削除は行いません。'),
     !isDownload&&status.lastVerifiedMethod!=='download'&&status.lastVerifiedSlot&&btn('最新の端末保存ファイルを照合',act(async()=>{

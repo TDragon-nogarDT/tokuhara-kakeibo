@@ -1,7 +1,7 @@
 // Integration candidate only. No Firebase or Microsoft calls here; caller supplies the existing
 // authenticated read and app visibility guards. Never instantiate from a public smoke page.
 import {createRecoveryMaterial,importRecoveryCode,localFolderDestination,runLocalBackup,unsealLocalBackup,FOLDER_NAME,runDownloadBackup,downloadBackupName,backupFileId,dispatchBackupDownload} from './onesync-crypto.mjs';
-import {openLocalBackupStore} from './onesync-store.mjs';
+import {openLocalBackupStore,downloadRetryState,backupFailureDetails} from './onesync-store.mjs';
 const check=(ok,code)=>{if(!ok)throw Error(code)};
 export const ONESYNC_FREE_MAX_BYTES=10_000_000;
 const slotOf=t=>new Date(t).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
@@ -16,20 +16,20 @@ const monthStart=(t,offset)=>{const d=new Date(t);d.setUTCDate(1);d.setUTCMonth(
 export function summarizeBackupHistory(today,rows){
  const end=dayTime(today),dailyFrom=isoDay(end-29*DAY),weeklyFrom=isoDay(monday(end)-11*7*DAY),monthlyFrom=monthStart(end,-23);
  check(Array.isArray(rows),'INVALID_HISTORY');
- const records=new Map();
+ const records=new Map(),details=new Map();
  for(const row of rows){
   if(!row||typeof row.slot!=='string')continue;
   try{dayTime(row.slot)}catch{continue}
   if(row.slot<monthlyFrom||row.slot>today)continue;
   const status=['local-verified','download-requested','download-verified','claimed','review'].includes(row.status)?row.status:'review';
   // Ambiguous duplicate records must not be counted as verified.
-  records.set(row.slot,records.has(row.slot)?'review':status);
+  if(records.has(row.slot)){records.set(row.slot,'review');details.delete(row.slot)}else{records.set(row.slot,status);details.set(row.slot,backupFailureDetails(row))}
  }
  const saved=[...records].filter(([,s])=>['local-verified','download-verified'].includes(s)).map(([d])=>d).sort().reverse();
  const daily=saved.filter(d=>d>=dailyFrom);
  const select=(from,key)=>{const seen=new Set();return saved.filter(d=>{if(d<from)return false;const k=key(d);if(seen.has(k))return false;seen.add(k);return true})};
  const weekly=select(weeklyFrom,d=>isoDay(monday(dayTime(d)))),monthly=select(monthlyFrom,d=>d.slice(0,7));
- const recent=Array.from({length:7},(_,i)=>{const slot=isoDay(end-i*DAY);return {slot,status:records.get(slot)??'not-attempted'}});
+ const recent=Array.from({length:7},(_,i)=>{const slot=isoDay(end-i*DAY);return {slot,status:records.get(slot)??'not-attempted',...details.get(slot)}});
  return {today,dailyFrom,weeklyFrom,monthlyFrom,daily,weekly,monthly,distinctCount:new Set([...daily,...weekly,...monthly]).size,recordCount:saved.length,recent,cloudSync:'unverified'};
 }
 export function createOneSyncController({getScope,assertSession,isActive,getSnapshot,openStore=openLocalBackupStore,now=Date.now,dispatchDownload=dispatchBackupDownload}){
@@ -60,7 +60,7 @@ export function createOneSyncController({getScope,assertSession,isActive,getSnap
    return useStore(async s=>{const setup=await s.getSetup(),slot=slotOf(now());const job=await s.getJob(slot),lastVerifiedSlot=await s.getLastVerified();guard();
     const lastVerifiedJob=lastVerifiedSlot?await s.getJob(lastVerifiedSlot):null;
     const latestDownload=typeof s.getLatestDownload==='function'?await s.getLatestDownload():null;guard();
-    return {configured:!!setup,mode:modeOf(setup),enabled:enabledOf(setup),lastVerifiedSlot,lastVerifiedMethod:lastVerifiedJob?.method??'folder',slot,jobStatus:job?.status??'not-attempted',
+    return {configured:!!setup,mode:modeOf(setup),enabled:enabledOf(setup),lastVerifiedSlot,lastVerifiedMethod:lastVerifiedJob?.method??'folder',slot,jobStatus:job?.status??'not-attempted',failure:backupFailureDetails(job),retryState:modeOf(setup)==='download'?downloadRetryState(job,slot,now()):'none',
      latestDownload:latestDownload?{slot:latestDownload.slot,name:downloadBackupName(latestDownload.job.ticket.id,scope),status:latestDownload.job.status}:null,cloudSync:'unverified'};
    });
   },
@@ -137,8 +137,8 @@ export function createOneSyncController({getScope,assertSession,isActive,getSnap
     if(!setup)return {status:'setup-required'};
     if(!enabledOf(setup))return {status:'disabled'};
     const slot=slotOf(now()),previous=await store.getJob(slot);guard();
-    if(previous)return {status:'skipped',slot,jobStatus:previous.status,cloudSync:'unverified'};
     const mode=modeOf(setup);
+    if(previous&&(mode!=='download'||downloadRetryState(previous,slot,now())!=='due'))return {status:'skipped',slot,jobStatus:previous.status,cloudSync:'unverified'};
     const stillEnabled=async()=>{guard();const current=await store.getSetup();check(enabledOf(current)&&modeOf(current)===mode,'BACKUP_PAUSED');guard()};
     const snapshot=async()=>{await stillEnabled();const data=await getSnapshot(scope);await stillEnabled();return data};
     if(mode==='download')return runDownloadBackup({now,store,getSnapshot:snapshot,key:setup.key,assertSession:stillEnabled,scope,dispatch:dispatchDownload,maxBytes:ONESYNC_FREE_MAX_BYTES});

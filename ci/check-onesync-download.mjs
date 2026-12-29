@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {createOneSyncController,summarizeBackupHistory} from '../onesync-controller.mjs';
 import {createRecoveryMaterial,downloadBackupName,backupFileId,dispatchBackupDownload,FOLDER_NAME} from '../onesync-crypto.mjs';
-import {backupHealthMessage,createOneSyncRuntime} from '../onesync-panel.mjs';
+import {downloadRetryState,DOWNLOAD_RETRY_DELAY} from '../onesync-store.mjs';
+import {backupFailureText,backupHealthMessage,createOneSyncRuntime} from '../onesync-panel.mjs';
 const {key,recoveryCode}=await createRecoveryMaterial();
-let scope='staging:fixture',time=Date.parse('2026-12-21T03:00:00Z'),active=true,permissionCalls=0,dispatches=[],fail=false,oversize=false,changing=false;
+let scope='staging:fixture',time=Date.parse('2026-12-21T03:00:00Z'),active=true,permissionCalls=0,dispatches=[],fail=false,oversize=false,changing=false,readFail=false;
 const handle={kind:'directory',name:FOLDER_NAME,queryPermission:async()=>{permissionCalls++;return 'denied'}};
 let setup={key,handle,enabled:true};const jobs=new Map();
 const snapshot=()=>({schemaVersion:1,_version:2,_date:new Date(time).toISOString(),'tokuhara-master-v2':'{"fixedExpenses":[],"subscriptions":[],"savings":[]}','tokuhara-month-2026-12-v2':JSON.stringify({variableExpenses:[{name:oversize?'x'.repeat(7_600_000):'synthetic'}]})});
@@ -12,11 +13,11 @@ const store={getSetup:async()=>({...setup}),getJob:async slot=>jobs.get(slot),ge
 getLatestDownload:async()=>{const x=latest();return x?{slot:x[0],job:x[1]}:null},
 setEnabled:async enabled=>{setup=setup.mode==='download'?{...setup,enabled:false,downloadEnabled:enabled}:{...setup,enabled,downloadEnabled:false};return true},
 setMode:async mode=>{if(setup.enabled||setup.downloadEnabled)return false;setup={...setup,mode,enabled:false,downloadEnabled:false};return true},
-claim:async(slot,method)=>{if(jobs.has(slot))return false;jobs.set(slot,{status:'claimed',ticket:null,method});return true},
+claim:async(slot,method,opts)=>{const old=jobs.get(slot);if(old&&downloadRetryState(old,slot,opts?.now)!=='due')return false;jobs.set(slot,{status:'claimed',ticket:null,method,attempt:old?2:1});return true},
 record:async(slot,ticket)=>{jobs.get(slot).ticket=ticket;return true},
 finish:async(slot,result)=>{jobs.set(slot,{...jobs.get(slot),...result});return true},
 confirmDownload:async(slot,ticket)=>{const j=jobs.get(slot);if(j.ticket.id!==ticket.id||j.ticket.sha256!==ticket.sha256)return false;j.status='download-verified';return true},close(){}};
-const make=()=>createOneSyncController({getScope:()=>scope,assertSession:s=>s===scope,isActive:()=>active,now:()=>time,getSnapshot:async()=>{if(changing)setup.downloadEnabled=false;return snapshot()},openStore:async()=>store,dispatchDownload:archive=>{if(fail)throw Error('blocked');dispatches.push(archive)}});
+const make=()=>createOneSyncController({getScope:()=>scope,assertSession:s=>s===scope,isActive:()=>active,now:()=>time,getSnapshot:async()=>{if(changing)setup.downloadEnabled=false;if(readFail)throw Error('バックアップ元の取得に失敗 (HTTP 503)');return snapshot()},openStore:async()=>store,dispatchDownload:archive=>{if(fail)throw Error('blocked');dispatches.push(archive)}});
 const c=make();
 assert.equal((await c.status()).mode,'folder');
 await assert.rejects(c.setMode('download',{explicitOptIn:true}),/BACKUP_PAUSE_REQUIRED/);
@@ -52,3 +53,25 @@ let click=0,revoked=0;const anchor={click(){click++},remove(){}};
 dispatchBackupDownload(a,{doc:{body:{appendChild(){}},createElement:()=>anchor},urlApi:{createObjectURL:b=>{assert.equal(b.size,a.bytes.length);return 'blob:synthetic'},revokeObjectURL:()=>revoked++},later:fn=>fn()});
 assert.equal(click,1);assert.equal(revoked,1);assert.equal(anchor.download,a.name);
 console.log('PASS: explicit paused mode switch, old-client flag disabled, shared daily slot, no folder access, request not success, hash/decrypt manual verification, scope-safe filenames, restore, size/stop/ambiguous guards, history and alert semantics');
+
+// Safe retry is bounded, same JST day, and requires an explicit ticket-free RC27 record.
+time+=86400000;await c.setEnabled(true);readFail=true;
+const first=await c.runIfDue({enabled:true});assert.equal(first.reason,'source-http');
+let state=await c.status();assert.equal(state.retryState,'waiting');assert.equal(state.failure.attempt,1);
+assert.match(backupHealthMessage(state,null),/10分/);assert.match(backupFailureText(state.failure),/通信/);
+assert.equal((await c.runIfDue({enabled:true})).status,'skipped');time+=DOWNLOAD_RETRY_DELAY-1;
+assert.equal((await c.runIfDue({enabled:true})).status,'skipped');time++;
+assert.equal((await c.status()).retryState,'due');
+readFail=false;
+const retried=await Promise.all([c.runIfDue({enabled:true}),make().runIfDue({enabled:true})]);
+assert.deepEqual(retried.map(x=>x.status).sort(),['download-requested','skipped']);
+assert.equal(dispatches.length,2);assert.equal((await c.status()).retryState,'none');
+assert.equal((await c.runIfDue({enabled:true})).status,'skipped');
+time+=86400000;readFail=true;await c.runIfDue({enabled:true});time+=DOWNLOAD_RETRY_DELAY;await c.runIfDue({enabled:true});
+assert.equal((await c.status()).failure.attempt,2);time+=DOWNLOAD_RETRY_DELAY;assert.equal((await c.status()).retryState,'none');
+assert.equal((await c.runIfDue({enabled:true})).status,'skipped');
+const slot=(await c.status()).slot,job=jobs.get(slot);
+for(const override of [{attempt:undefined},{attempt:1,ticket:{id:'uncertain'}},{attempt:1,phase:'write'},{attempt:1,reason:'free-sync-size-limit'},{attempt:1,status:'claimed'},{attempt:1,failedAt:time+1},{attempt:1,failedAt:time-86400000}])assert.equal(downloadRetryState({...job,...override},slot,time),'none');
+assert.equal(backupFailureText({phase:'private value',reason:'secret URL'}),'原因の記録なし');
+assert.equal(dispatches.length,2);
+console.log('PASS: safe same-day retry, ten-minute cooldown, atomic concurrent claim, one retry maximum, legacy/uncertain/size/session guards, fixed diagnostic labels');
