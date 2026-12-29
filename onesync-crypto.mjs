@@ -149,27 +149,38 @@ export function dispatchBackupDownload({name,bytes},{doc=globalThis.document,url
  finally{try{anchor?.remove()}catch{}later(()=>urlApi.revokeObjectURL(url),60_000)}
 }
 export async function runDownloadBackup({now=Date.now,store,getSnapshot,key,assertSession,scope,dispatch,maxBytes}){
- const slot=slotOf(now());let ticket=null,phase='capture';
+ const slot=slotOf(now());let ticket=null,phase='capture',reason='snapshot-read';
  try{check(keyOk(key)&&scopeOk(scope)&&typeof dispatch==='function','SETUP_REQUIRED');await assertSession()}
  catch{return {status:'setup-required',slot}}
- let claimed;try{claimed=await store.claim(slot,'download')}catch{return {status:'state-unavailable',slot}}
+ let claimed;try{claimed=await store.claim(slot,'download',{now:now()})}catch{return {status:'state-unavailable',slot}}
  if(!claimed)return {status:'skipped',slot};
- let reason;
  try{
-  const snapshot=await getSnapshot();await assertSession();validated(snapshot);
-  const captured=Date.parse(snapshot._date),t=now();check(captured<=t+120000&&captured>=t-10*60000,'STALE_SNAPSHOT');
-  phase='encrypt';const archive=await sealLocalBackup(snapshot,key,{scope});
-  if(archive.bytes.length>maxBytes){reason='free-sync-size-limit';throw Error('FREE_SYNC_SIZE_LIMIT')}
-  const recovered=await unsealLocalBackup(archive.bytes,key,{expectedId:archive.id,expectedHash:archive.sha256,expectedScope:scope});
-  check(tkRestoreDeepEqual(snapshot,recovered),'BACKUP_VERIFY_MISMATCH');await assertSession();
-  ticket={id:archive.id,sha256:archive.sha256};phase='record';check(await store.record(slot,ticket)===true,'STATE_CONFLICT');
-  phase='write';await assertSession();check(slotOf(now())===slot,'DAY_CHANGED');
-  // The browser might block/cancel the request. Clicking is not proof of saving.
-  dispatch({name:downloadBackupName(archive.id,scope),bytes:archive.bytes});
-  phase='finish';check(await store.finish(slot,{status:'download-requested',ticket})===true,'STATE_CONFLICT');
+  const snapshot=await getSnapshot();reason='session-or-pause';await assertSession();
+  reason='invalid-snapshot';validated(snapshot);
+  const captured=Date.parse(snapshot._date),t=now();reason='stale-snapshot';check(captured<=t+120000&&captured>=t-10*60000,'STALE_SNAPSHOT');
+  phase='encrypt';reason='encryption-failed';const archive=await sealLocalBackup(snapshot,key,{scope});
+  reason='free-sync-size-limit';check(archive.bytes.length<=maxBytes,'FREE_SYNC_SIZE_LIMIT');
+  reason='encryption-mismatch';const recovered=await unsealLocalBackup(archive.bytes,key,{expectedId:archive.id,expectedHash:archive.sha256,expectedScope:scope});
+  check(tkRestoreDeepEqual(snapshot,recovered),'BACKUP_VERIFY_MISMATCH');reason='session-or-pause';await assertSession();
+  ticket={id:archive.id,sha256:archive.sha256};phase='record';reason='journal-record';check(await store.record(slot,ticket)===true,'STATE_CONFLICT');
+  phase='write';reason='session-or-pause';await assertSession();reason='day-changed';check(slotOf(now())===slot,'DAY_CHANGED');
+  // A throw during or after dispatch is ambiguous: never retry, even if click did not return.
+  reason='download-dispatch';dispatch({name:downloadBackupName(archive.id,scope),bytes:archive.bytes});
+  phase='finish';reason='journal-finish';check(await store.finish(slot,{status:'download-requested',ticket})===true,'STATE_CONFLICT');
   return {status:'download-requested',slot,cloudSync:'unverified'};
- }catch{
-  try{await store.finish(slot,{status:'review',ticket,phase})}catch{}
-  return {status:'review',slot,phase,...(reason?{reason}:{})};
+ }catch(err){
+  // Snapshot includes session/visibility/opt-in checks. Never persist arbitrary exception text.
+  if(['SESSION_OR_VISIBILITY_CHANGED','INVALID_SESSION_GUARD','SESSION_CHANGED','BACKUP_PAUSED'].includes(err?.message))reason='session-or-pause';
+  if(reason==='snapshot-read'){
+   // Existing exporter messages are mapped to fixed categories, not copied.
+   if(err?.message==='認証できません')reason='source-auth';
+   else if(err?.message==='アプリ認証（App Check）を取得できません')reason='source-app-check';
+   else if(/^バックアップ元の取得に失敗 \(HTTP [1-5][0-9]{2}\)$/.test(err?.message??''))reason='source-http';
+   else if(err?.message==='バックアップ元のETagがありません')reason='source-etag';
+   else if(err?.message==='家計データが存在しないか形式が不正です')reason='invalid-snapshot';
+  }
+  if(err?.message==='BACKUP_TOO_LARGE')reason='free-sync-size-limit';
+  try{await store.finish(slot,{status:'review',ticket,phase,reason,failedAt:now()})}catch{}
+  return {status:'review',slot,phase,reason};
  }
 }

@@ -59,6 +59,26 @@ try{
   check((await d().verifyDownloaded({file:new File([archive.bytes],archive.name)})).status==='download-verified','manual verification');
   check((await d().status()).lastVerifiedSlot==='2026-12-21','verified indexedDB state');
   check(await count()===2,'download mode did not create folder file');
+  // Native IndexedDB transactions: force a pre-dispatch failure, then race two
+  // independent connections after cooldown. Do not reopen legacy/ambiguous jobs.
+  time+=86400000;let failRead=true,dispatchCount=0;
+  const retry=()=>createOneSyncController({getScope:()=>scope,assertSession:s=>s===scope,isActive:()=>active,now:()=>time,getSnapshot:async()=>{if(failRead)throw Error('synthetic secret must not persist');return snapshot()},dispatchDownload:()=>{dispatchCount++}});
+  const first=await retry().runIfDue({enabled:true});check(first.reason==='snapshot-read','safe pre-dispatch failure');
+  const pending=await retry().status();check(pending.retryState==='waiting'&&pending.failure.attempt===1,'cooldown persisted');
+  check((await retry().runIfDue({enabled:true})).status==='skipped','no immediate retry');
+  time+=600000;failRead=false;
+  const race=await Promise.all([retry().runIfDue({enabled:true}),retry().runIfDue({enabled:true})]);
+  check(race.filter(r=>r.status==='download-requested').length===1&&dispatchCount===1,'exactly one retry across IDB connections');
+  check((await retry().runIfDue({enabled:true})).status==='skipped','request never retried');
+  time+=86400000;failRead=true;await retry().runIfDue({enabled:true});time+=600000;await retry().runIfDue({enabled:true});time+=600000;
+  check((await retry().status()).retryState==='none'&&(await retry().status()).failure.attempt===2,'bounded retry');
+  check((await retry().runIfDue({enabled:true})).status==='skipped'&&dispatchCount===1,'no third attempt');
+  const diag=await store.getHistory('2026-12-23','2026-12-23');
+  check(diag[0].reason==='snapshot-read'&&diag[0].attempt===2&&!JSON.stringify(diag).includes('secret'),'sanitized history');
+  time+=86400000;failRead=false;
+  const ambiguous=()=>createOneSyncController({getScope:()=>scope,assertSession:s=>s===scope,isActive:()=>active,now:()=>time,getSnapshot:async()=>snapshot(),dispatchDownload:()=>{dispatchCount++;throw Error('after possible click')}});
+  await ambiguous().runIfDue({enabled:true});time+=600000;
+  check((await ambiguous().status()).retryState==='none'&&(await ambiguous().runIfDue({enabled:true})).status==='skipped'&&dispatchCount===2,'never retry ambiguous dispatch');
   other.close();otherUser.close();
   store.close();
   document.getElementById('status').textContent='PASS: native OPFS + IndexedDB reload, JST day rollover, pause, visibility and no duplicate';
