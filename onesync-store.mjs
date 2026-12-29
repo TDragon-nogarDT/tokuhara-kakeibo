@@ -5,6 +5,25 @@ const safeScope=s=>typeof s==='string'&&/^(staging|production):[A-Za-z0-9_-]{1,1
 const ticketOk=t=>t&&/^[0-9a-f-]{36}$/.test(t.id)&&/^[0-9a-f]{64}$/.test(t.sha256);
 const equalTicket=(a,b)=>a?.id===b?.id&&a?.sha256===b?.sha256;
 const slotOk=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s);
+// Only RC27's explicit, ticket-free, pre-record failure can be retried. Old or
+// interrupted journals fail closed. The single readwrite transaction owns the claim.
+export const DOWNLOAD_RETRY_DELAY=10*60_000;
+const dayOf=t=>new Date(t).toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
+const phaseOf=p=>['capture','encrypt','record','write','verify','finish'].includes(p)?p:null;
+const reasonOf=r=>['snapshot-read','source-auth','source-app-check','source-http','source-etag','invalid-snapshot','stale-snapshot','encryption-failed','encryption-mismatch','free-sync-size-limit','session-or-pause','day-changed','journal-record','download-dispatch','journal-finish'].includes(r)?r:null;
+const retryable=(phase,reason)=>phase==='capture'&&['snapshot-read','source-auth','source-app-check','source-http','stale-snapshot'].includes(reason)||phase==='encrypt'&&reason==='encryption-failed';
+const validTime=t=>Number.isSafeInteger(t)&&t>0&&t<=8.64e15;
+export function downloadRetryState(job,slot,now){
+ if(job?.method!=='download'||job.status!=='review'||job.ticket!==null||
+    job.attempt!==1||!retryable(job.phase,job.reason)||!validTime(job.failedAt)||
+    !validTime(now)||now<job.failedAt||dayOf(job.failedAt)!==slot||dayOf(now)!==slot)return 'none';
+ return now-job.failedAt>=DOWNLOAD_RETRY_DELAY?'due':'waiting';
+}
+export function backupFailureDetails(job){
+ if(job?.status!=='review')return {};
+ const phase=phaseOf(job.phase),reason=reasonOf(job.reason);
+ return {...(phase?{phase}:{}),...(reason?{reason}:{}),...([1,2].includes(job.attempt)?{attempt:job.attempt}:{})};
+}
 export async function openLocalBackupStore({scope,indexedDB=globalThis.indexedDB}){
  check(safeScope(scope)&&indexedDB,'LOCAL_STATE_UNAVAILABLE');
  const db=await new Promise((resolve,reject)=>{
@@ -29,7 +48,10 @@ export async function openLocalBackupStore({scope,indexedDB=globalThis.indexedDB
   });
  }
  return {
-  claim:(slot,method='folder')=>{check(['folder','download'].includes(method),'INVALID_MODE');return update(slot,old=>old?false:{status:'claimed',ticket:null,...(method==='download'?{method}:{})})},
+  claim:(slot,method='folder',options={})=>{check(['folder','download'].includes(method),'INVALID_MODE');return update(slot,old=>{
+   if(old)return method==='download'&&downloadRetryState(old,slot,options.now)==='due'?{status:'claimed',ticket:null,method,attempt:2}:false;
+   return {status:'claimed',ticket:null,...(method==='download'?{method,attempt:1}:{})};
+  })},
   record:(slot,ticket)=>update(slot,old=>old?.status==='claimed'&&old.ticket===null&&ticketOk(ticket)?{...old,ticket}:false),
   finish:(slot,outcome)=>update(slot,old=>{
    if(old?.status!=='claimed'||!['local-verified','download-requested','review'].includes(outcome.status))return false;
@@ -37,8 +59,12 @@ export async function openLocalBackupStore({scope,indexedDB=globalThis.indexedDB
    if(['local-verified','download-requested'].includes(outcome.status)&&(!ticketOk(outcome.ticket)||!equalTicket(old.ticket,outcome.ticket)))return false;
    if(old.ticket&&!equalTicket(old.ticket,outcome.ticket))return false;
    // Do not store arbitrary error message, raw Firebase data, or recovery secret.
-   const phase=['capture','encrypt','record','write','verify','finish'].includes(outcome.phase)?outcome.phase:null;
-   return {status:outcome.status,ticket:old.ticket,phase:outcome.status==='review'?phase:null,...(old.method==='download'?{method:'download'}:{})};
+   const phase=phaseOf(outcome.phase),reason=reasonOf(outcome.reason);
+   const download=old.method==='download',review=outcome.status==='review';
+   return {status:outcome.status,ticket:old.ticket,phase:review?phase:null,
+    ...(download?{method:'download',...([1,2].includes(old.attempt)?{attempt:old.attempt}:{})}:{}),
+    ...(download&&review&&reason?{reason}:{}),
+    ...(download&&review&&old.ticket===null&&outcome.ticket===null&&retryable(phase,reason)&&validTime(outcome.failedAt)&&dayOf(outcome.failedAt)===slot?{failedAt:outcome.failedAt}:{})};
   }),
   async rememberSetup({key,handle,confirmedRecovery,remember}){
    check(remember===true&&confirmedRecovery===true&&key?.type==='secret'&&key.extractable===false&&key.algorithm?.name==='HKDF'&&
@@ -62,7 +88,7 @@ export async function openLocalBackupStore({scope,indexedDB=globalThis.indexedDB
     const rows=[],r=os.openCursor(IDBKeyRange.bound(scope+':'+from,scope+':'+to),'prev');
     r.onsuccess=()=>{const cursor=r.result;if(!cursor){done(rows);return}
      const slot=String(cursor.key).slice(scope.length+1),job=cursor.value;
-     if(slotOk(slot))rows.push({slot,status:['local-verified','download-requested','download-verified'].includes(job?.status)&&ticketOk(job.ticket)?job.status:job?.status==='claimed'?'claimed':'review'});
+     if(slotOk(slot))rows.push({slot,status:['local-verified','download-requested','download-verified'].includes(job?.status)&&ticketOk(job.ticket)?job.status:job?.status==='claimed'?'claimed':'review',...backupFailureDetails(job)});
      cursor.continue();
     };
    });
